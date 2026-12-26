@@ -19,6 +19,8 @@
 #include <utility>
 
 #include "ext/json.hpp"
+#include "Proton.h"
+#include "src/Runtime/BuildConfig.h"
 
 namespace MatchHistory {
     namespace {
@@ -194,6 +196,14 @@ namespace MatchHistory {
                   {"fastEvents", static_cast<int>(b.fastEvents)},
                   {"fastEventsAwakeMicroseconds", b.fastEventsAwakeMicroseconds}}},
             };
+            const auto& launch = Proton::Settings();
+            if (launch.active) {
+                root["proton"] = {{"build", BuildConfig::ProductVersion}, {"requestedFps", launch.frameLimit}, {"requestedLowLatency", launch.lowLatencyRequested}, {"pinnedSamples", r.pinnedSamples}, {"foregroundSamples", r.foregroundSamples}};
+                if (r.pinnedSamples) {
+                    root["proton"]["gameCpu"] = launch.gameCpu;
+                    root["proton"]["renderCpu"] = launch.renderCpu;
+                }
+            }
             if (r.slowFrames.count > 0) root["slowFrames"] = SlowFramesJson(r.slowFrames);
             // Replace invalid UTF-8 in names instead of failing the whole save.
             return root.dump(1, ' ', false, Json::error_handler_t::replace);

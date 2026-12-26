@@ -30,6 +30,7 @@ namespace {
     using AlignedMallocFn = void*(__cdecl*)(std::size_t, std::size_t);
     using AlignedReallocFn = void*(__cdecl*)(void*, std::size_t, std::size_t);
     using AlignedFreeFn = void(__cdecl*)(void*);
+    using AlignedMsizeFn = std::size_t(__cdecl*)(void*, std::size_t, std::size_t);
 
     using CrtMallocFn = void*(__cdecl*)(std::size_t);
     using CrtCallocFn = void*(__cdecl*)(std::size_t, std::size_t);
@@ -47,6 +48,7 @@ namespace {
         void** crtCalloc = nullptr;
         void** crtRealloc = nullptr;
         void** crtFree = nullptr;
+        HMODULE alignedModule = nullptr;
         HMODULE crtModule = nullptr;
         // The imported module whose functions the enumeration is visiting.
         HMODULE module = nullptr;
@@ -54,14 +56,16 @@ namespace {
 
     // Set before slots or detours point here, then only read.
     AlignedMallocFn g_runtimeAlignedMalloc = nullptr;
-    AlignedReallocFn g_runtimeAlignedRealloc = nullptr;
-    AlignedFreeFn g_runtimeAlignedFree = nullptr;
+    AlignedReallocFn g_origMsvcrAlignedRealloc = nullptr;
+    AlignedFreeFn g_origMsvcrAlignedFree = nullptr;
+    AlignedMsizeFn g_origMsvcrAlignedMsize = nullptr;
     std::atomic<AlignedMallocFn> g_currentAlignedMalloc{nullptr};
 
     CrtMallocFn g_runtimeCrtMalloc = nullptr;
     CrtCallocFn g_runtimeCrtCalloc = nullptr;
     CrtReallocFn g_origMsvcrRealloc = nullptr;
     CrtFreeFn g_origMsvcrFree = nullptr;
+    CrtFreeFn g_origMsvcrDelete = nullptr;
     CrtMsizeFn g_origMsvcrMsize = nullptr;
     CrtExpandFn g_origMsvcrExpand = nullptr;
     CrtRecallocFn g_origMsvcrRecalloc = nullptr;
@@ -80,22 +84,37 @@ namespace {
     }
 
     void __cdecl AlignedFree(void* block) {
+        if (!block) return;
         if (mi_is_in_heap_region(block)) {
             mi_free(block);
         } else {
-            g_runtimeAlignedFree(block);
+            g_origMsvcrAlignedFree(block);
         }
     }
 
     // Matches _aligned_realloc: no block allocates, and size zero frees.
     void* __cdecl AlignedRealloc(void* block, const std::size_t size, const std::size_t alignment) {
         if (!block) return g_currentAlignedMalloc.load(std::memory_order_relaxed)(size, alignment);
-        if (!mi_is_in_heap_region(block)) return g_runtimeAlignedRealloc(block, size, alignment);
+        if (!mi_is_in_heap_region(block)) return g_origMsvcrAlignedRealloc(block, size, alignment);
         if (size == 0) {
             mi_free(block);
             return nullptr;
         }
         return mi_realloc_aligned(block, size, alignment);
+    }
+
+    void* __cdecl DetouredMsvcrAlignedRealloc(void* block, const std::size_t size, const std::size_t alignment) {
+        if (!block || !mi_is_in_heap_region(block)) return g_origMsvcrAlignedRealloc(block, size, alignment);
+        if (size == 0) {
+            mi_free(block);
+            return nullptr;
+        }
+        return mi_realloc_aligned(block, size, alignment);
+    }
+
+    std::size_t __cdecl DetouredMsvcrAlignedMsize(void* block, const std::size_t alignment, const std::size_t offset) {
+        if (block && mi_is_in_heap_region(block)) return mi_usable_size(block);
+        return g_origMsvcrAlignedMsize(block, alignment, offset);
     }
 
     void* __cdecl CrtMalloc(const std::size_t size) {
@@ -146,6 +165,15 @@ namespace {
         return g_origMsvcrExpand(block, size);
     }
 
+    void __cdecl DetouredMsvcrDelete(void* block) {
+        if (!block) return;
+        if (mi_is_in_heap_region(block)) {
+            mi_free(block);
+        } else {
+            g_origMsvcrDelete(block);
+        }
+    }
+
     void* __cdecl DetouredMsvcrRecalloc(void* block, const std::size_t count, const std::size_t size) {
         if (!block || !mi_is_in_heap_region(block)) return g_origMsvcrRecalloc(block, count, size);
         if (count == 0 || size == 0) {
@@ -164,7 +192,10 @@ namespace {
     BOOL CALLBACK VisitImport(void* context, DWORD, const LPCSTR name, void** slot) {
         auto& slots = *static_cast<ImportSlots*>(context);
         if (!name || !slot || !slots.module || *slot != reinterpret_cast<void*>(GetProcAddress(slots.module, name))) return TRUE;
-        if (std::strcmp(name, "_aligned_malloc") == 0) slots.alignedAllocate = slot;
+        if (std::strcmp(name, "_aligned_malloc") == 0) {
+            slots.alignedAllocate = slot;
+            slots.alignedModule = slots.module;
+        }
         if (std::strcmp(name, "_aligned_realloc") == 0) slots.alignedReallocate = slot;
         if (std::strcmp(name, "_aligned_free") == 0) slots.alignedRelease = slot;
         if (std::strcmp(name, "malloc") == 0) {
@@ -186,14 +217,18 @@ namespace {
         if (!game || !DetourEnumerateImportsEx(game, &g_slots, VisitImportedModule, VisitImport)) return false;
         if (!g_slots.alignedAllocate || !g_slots.alignedReallocate || !g_slots.alignedRelease) return false;
         g_runtimeAlignedMalloc = reinterpret_cast<AlignedMallocFn>(*g_slots.alignedAllocate);
-        g_runtimeAlignedRealloc = reinterpret_cast<AlignedReallocFn>(*g_slots.alignedReallocate);
-        g_runtimeAlignedFree = reinterpret_cast<AlignedFreeFn>(*g_slots.alignedRelease);
+        g_origMsvcrAlignedRealloc = reinterpret_cast<AlignedReallocFn>(*g_slots.alignedReallocate);
+        g_origMsvcrAlignedFree = reinterpret_cast<AlignedFreeFn>(*g_slots.alignedRelease);
+        if (g_slots.alignedModule) {
+            g_origMsvcrAlignedMsize = reinterpret_cast<AlignedMsizeFn>(GetProcAddress(g_slots.alignedModule, "_aligned_msize"));
+        }
         g_currentAlignedMalloc.store(g_runtimeAlignedMalloc, std::memory_order_relaxed);
 
         if (g_slots.crtModule && g_slots.crtMalloc && g_slots.crtCalloc && g_slots.crtRealloc && g_slots.crtFree) {
             g_runtimeCrtMalloc = reinterpret_cast<CrtMallocFn>(*g_slots.crtMalloc);
             g_runtimeCrtCalloc = reinterpret_cast<CrtCallocFn>(*g_slots.crtCalloc);
             g_origMsvcrFree = reinterpret_cast<CrtFreeFn>(GetProcAddress(g_slots.crtModule, "free"));
+            g_origMsvcrDelete = reinterpret_cast<CrtFreeFn>(GetProcAddress(g_slots.crtModule, "??3@YAXPEAX@Z"));
             g_origMsvcrRealloc = reinterpret_cast<CrtReallocFn>(GetProcAddress(g_slots.crtModule, "realloc"));
             g_origMsvcrMsize = reinterpret_cast<CrtMsizeFn>(GetProcAddress(g_slots.crtModule, "_msize"));
             g_origMsvcrExpand = reinterpret_cast<CrtExpandFn>(GetProcAddress(g_slots.crtModule, "_expand"));
@@ -213,6 +248,14 @@ namespace {
 
     bool StartAlignedDispatching() {
         if (g_alignedDispatching) return true;
+        // Detour MSVCR110's exported aligned deallocation/resize entry points
+        // so sibling DLLs (such as MctsInterface.dll) never dereference a
+        // mimalloc block header or pass it straight to Wine's HeapFree.
+        DetourTransaction transaction("Performance aligned allocator", DetourTransaction::Threads::All);
+        transaction.Attach(&g_origMsvcrAlignedFree, AlignedFree);
+        transaction.Attach(&g_origMsvcrAlignedRealloc, DetouredMsvcrAlignedRealloc);
+        if (g_origMsvcrAlignedMsize) transaction.Attach(&g_origMsvcrAlignedMsize, DetouredMsvcrAlignedMsize);
+        if (!transaction.Commit()) return false;
         // Free first: realloc may hand a block to it.
         g_alignedDispatching = WriteSlot(g_slots.alignedRelease, reinterpret_cast<void*>(&AlignedFree)) && WriteSlot(g_slots.alignedReallocate, reinterpret_cast<void*>(&AlignedRealloc));
         return g_alignedDispatching;
@@ -222,9 +265,12 @@ namespace {
         if (g_crtDispatching) return true;
         if (!HasCrtSlots()) return false;
         // Detour MSVCR110's exported deallocation/resize entry points first so
-        // blocks passed into other DLLs (such as MSVCP110) dispatch safely.
+        // blocks passed into other DLLs (MSVCP110, MctsInterface) dispatch
+        // safely. Under Wine, operator delete (??3@YAXPEAX@Z, aliased by
+        // operator delete[]) jumps straight to HeapFree instead of free.
         DetourTransaction transaction("Performance CRT allocator", DetourTransaction::Threads::All);
         transaction.Attach(&g_origMsvcrFree, CrtFree);
+        if (g_origMsvcrDelete && g_origMsvcrDelete != g_origMsvcrFree) transaction.Attach(&g_origMsvcrDelete, DetouredMsvcrDelete);
         transaction.Attach(&g_origMsvcrRealloc, DetouredMsvcrRealloc);
         transaction.Attach(&g_origMsvcrMsize, DetouredMsvcrMsize);
         transaction.Attach(&g_origMsvcrExpand, DetouredMsvcrExpand);

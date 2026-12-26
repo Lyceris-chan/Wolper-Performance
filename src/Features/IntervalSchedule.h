@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <windows.h>
 
+#include "FastClock.h"
+
 // Runs per-actor updates less often than frames. Time is cut into intervals
 // that start at a different moment for each actor, and an actor updates on
 // the first frame of each of its intervals, which spreads the actors over the
@@ -13,14 +15,7 @@
 namespace IntervalSchedule {
     // The clock the frame time is read from, in seconds.
     inline double Seconds() {
-        static const double perTick = [] {
-            LARGE_INTEGER frequency;
-            QueryPerformanceFrequency(&frequency);
-            return 1.0 / static_cast<double>(frequency.QuadPart);
-        }();
-        LARGE_INTEGER now;
-        QueryPerformanceCounter(&now);
-        return static_cast<double>(now.QuadPart) * perTick;
+        return FastClock::Seconds();
     }
 
     // Where in an interval the actor's own intervals start, from zero to one.

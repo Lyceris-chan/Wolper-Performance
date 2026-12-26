@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "Features/Proton.h"
+
 namespace PerformanceProduct {
     State state;
 
@@ -16,7 +18,7 @@ namespace PerformanceProduct {
     // threading switches (no gain in testing), Modern display mode (lower
     // input delay, not FPS), High priority (can stutter streams or Discord),
     // or keeps textures loaded (doubles the game's memory).
-    BoostSettings BoostPreset(const BoostProfile profile) {
+    static BoostSettings BasePreset(const BoostProfile profile) {
         switch (profile) {
             case BoostProfile::Minimal:
                 return {
@@ -94,6 +96,12 @@ namespace PerformanceProduct {
             default:
                 return {};
         }
+    }
+
+    BoostSettings BoostPreset(const BoostProfile profile) {
+        BoostSettings boost = BasePreset(profile);
+        Proton::Adapt(boost, profile);
+        return boost;
     }
 
     float UpdatesPerSecond(const UpdateRate rate, const unsigned monitorHertz) {

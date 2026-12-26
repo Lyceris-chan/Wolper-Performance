@@ -2,6 +2,8 @@
 
 #include "ext/json.hpp"
 #include "Features/FlipPresentation.h"
+#include "Features/InstantAltTab.h"
+#include "Features/Proton.h"
 #include "src/PerformanceState.h"
 #include "src/Settings/Settings.h"
 
@@ -24,11 +26,20 @@ namespace {
         value = std::clamp(value, PerformanceProduct::MinFrameRateLimit, PerformanceProduct::MaxFrameRateLimit);
     }
 
-    // Without a settings file Load never runs, and flip presentation must be
-    // in place before the game creates its swap chain.
+    // Without a settings file Load never runs, and swap-chain creation hooks
+    // must be in place before the game creates its swap chain.
     void Reset() {
+        Proton::Configure(true);
         PerformanceProduct::state = {};
-        FlipPresentation::Request(PerformanceProduct::state.boost.flipPresentation);
+        InstantAltTab::Prepare();
+        if (Proton::Active()) {
+            PerformanceProduct::state.menuFrameRateLimit = 0.0f;
+            if (const unsigned limit = Proton::Settings().frameLimit) {
+                PerformanceProduct::state.targetFps = std::clamp(static_cast<int>(limit), 30, 500);
+            }
+        } else {
+            FlipPresentation::Request(PerformanceProduct::state.boost.flipPresentation);
+        }
     }
 
     void Load(const Json& root) {
@@ -36,6 +47,9 @@ namespace {
             return;
         }
         const Json& features = root.at("features");
+        ReadValue(features, "performanceProtonOptimizations", PerformanceProduct::state.protonOptimizations);
+        ReadValue(features, "performanceProtonPinThreads", PerformanceProduct::state.protonPinThreads);
+        Proton::Configure(PerformanceProduct::state.protonOptimizations);
         ReadValue(features, "performanceEnabled", PerformanceProduct::state.enabled);
         int position = static_cast<int>(PerformanceProduct::state.position);
         ReadValue(features, "performancePosition", position);
@@ -155,8 +169,14 @@ namespace {
         if (boostProfile < 0 && features.contains("performanceDedicatedCore")) boostProfile = static_cast<int>(boost == PerformanceProduct::BoostSettings{} ? PerformanceProduct::BoostProfile::Off : PerformanceProduct::BoostProfile::Custom);
         if (boostProfile >= 0) PerformanceProduct::state.boostProfile = PerformanceProduct::SavedBoostProfile(boostProfile, PerformanceProduct::BoostProfile::Recommended);
         // A profile always runs with its current definition.
-        if (PerformanceProduct::state.boostProfile != PerformanceProduct::BoostProfile::Custom) boost = PerformanceProduct::BoostPreset(PerformanceProduct::state.boostProfile);
-        FlipPresentation::Request(boost.flipPresentation);
+        if (PerformanceProduct::state.boostProfile != PerformanceProduct::BoostProfile::Custom) {
+            boost = PerformanceProduct::BoostPreset(PerformanceProduct::state.boostProfile);
+        } else {
+            Proton::Adapt(boost, PerformanceProduct::state.boostProfile);
+        }
+        InstantAltTab::Prepare();
+        // Request(false) still replaces CreateSwapChain on Windows.
+        if (!Proton::Active()) FlipPresentation::Request(boost.flipPresentation);
         ReadValue(features, "performanceMenuFrameRateLimit", PerformanceProduct::state.menuFrameRateLimit);
         ReadValue(features, "performanceMatchFrameRateLimit", PerformanceProduct::state.matchFrameRateLimit);
         ReadValue(features, "performanceBackgroundFrameRateLimit", PerformanceProduct::state.backgroundFrameRateLimit);
@@ -215,6 +235,8 @@ namespace {
         features["performanceSetupDone"] = PerformanceProduct::state.setupDone;
         features["performanceHistoryMetric"] = static_cast<int>(PerformanceProduct::state.historyMetric);
         features["performanceHistoryRange"] = static_cast<int>(PerformanceProduct::state.historyRange);
+        features["performanceProtonOptimizations"] = PerformanceProduct::state.protonOptimizations;
+        features["performanceProtonPinThreads"] = PerformanceProduct::state.protonPinThreads;
         features["performanceBoostProfile"] = static_cast<int>(PerformanceProduct::state.boostProfile);
         const auto& boost = PerformanceProduct::state.boost;
         features["performanceDedicatedCore"] = boost.dedicatedCore;

@@ -32,6 +32,8 @@
 #include "Features/PerformanceMonitor.h"
 #include "Features/PerformanceOverlay.h"
 #include "Features/ProcessorHold.h"
+#include "Features/Proton.h"
+#include "Features/ProtonAffinity.h"
 #include "Features/SceneOptimizer.h"
 #include "Features/ScriptCallCache.h"
 #include "Features/ScriptVariables.h"
@@ -70,19 +72,26 @@ namespace {
         }
         const bool panelMoved = ConsumePerformancePanelMoveEnded();
         if (ProductRuntimeContext::ConsumeMenuClosed() || panelMoved) SaveSettings();
-        PerformanceMonitor::CaptureGameTelemetry();
+        PerformanceMonitor::CaptureGameTelemetry(update.foreground);
         MatchHistory::SavePending();
         const auto& boost = PerformanceProduct::state.boost;
-        DedicatedCore::Update({
-            .enabled = boost.dedicatedCore,
-            .gameCpu = boost.dedicatedCpu,
-            .renderCore = boost.dedicatedRenderCore,
-            .renderCpu = boost.dedicatedRenderCpu,
-            .cacheCores = boost.cacheCores,
-            .avoidInterrupts = boost.avoidInterruptCores,
-            .clearOtherPrograms = boost.clearReservedCores,
-        });
-        DisplayRate::Refresh();
+        const bool proton = Proton::Active();
+        if (proton) {
+            DedicatedCore::NoteGameThread();
+            const auto& state = PerformanceProduct::state;
+            ProtonAffinity::Update(state.protonPinThreads && state.boostProfile != PerformanceProduct::BoostProfile::Off && update.matchStarted && update.foreground);
+        } else {
+            DedicatedCore::Update({
+                .enabled = boost.dedicatedCore,
+                .gameCpu = boost.dedicatedCpu,
+                .renderCore = boost.dedicatedRenderCore,
+                .renderCpu = boost.dedicatedRenderCpu,
+                .cacheCores = boost.cacheCores,
+                .avoidInterrupts = boost.avoidInterruptCores,
+                .clearOtherPrograms = boost.clearReservedCores,
+            });
+        }
+        DisplayRate::Refresh(proton);
         const unsigned monitorHertz = DisplayRate::Hertz();
         HudRefreshLimiter::Update(UpdatesPerSecond(boost.hudRefresh, monitorHertz), update.matchStarted);
         HudCapture::Update(boost.reuseUnchangedHud, boost.hudAtScreenRate && update.matchStarted ? static_cast<float>(monitorHertz) : 0.f);
@@ -106,8 +115,9 @@ namespace {
         DecalWalk::Update(boost.fasterDecals);
         GameAllocator::Update(boost.fastAllocator);
         EngineOptions::Update(boost.asyncTick, boost.fastEvents, boost.fastEventsAwakeMicroseconds, boost.renderHandOff);
-        WindowsScheduling::Update(boost.gamePriority, boost.fullSpeedInBackground, boost.gameScheduling);
+        WindowsScheduling::Update(boost.gamePriority, !proton && boost.fullSpeedInBackground, !proton && boost.gameScheduling);
         ProcessorHold::Update(boost.holdProcessor);
+        InstantAltTab::Update();
         UsageChecks::Update(boost.backgroundUsageChecks);
         TypingPopups::Update(boost.fewerPopupChecks);
         MouseMessages::Update(boost.fewerMouseMessages, frame->hostWindow, boost.fewerMouseMessages && update.foreground && !update.menuOpen && GameContext::MouseAims());
@@ -119,17 +129,22 @@ namespace {
         ServerLookups::Update(boost.fewerServerLookups, update.matchStarted);
         GpuSync::Update(boost.fasterGpuSync, boost.lowLatency);
         SpinLocks::Update(boost.spinLocks);
-        InstantAltTab::Update();
         const auto& state = PerformanceProduct::state;
         FrameLimiter::Update(FrameRateLimit(state, update.inGame, update.foreground), boost.lowLatency, state.enabled && state.showGameTime && update.inGame, update.foreground);
         // Frames held back by the background limit are long on purpose.
         const bool fullSpeed = update.foreground || state.backgroundFrameRateLimit <= 0.0f;
-        SlowFrameWatch::Update(fullSpeed && PerformanceMonitor::CountsMatchFrames());
+        if (!proton) SlowFrameWatch::Update(fullSpeed && PerformanceMonitor::CountsMatchFrames());
     }
 
     void OnPresent(const ProductPresentFrame* frame) {
-        DedicatedCore::OnPresent();
-        WindowsScheduling::OnPresent();
+        const bool proton = Proton::Active();
+        if (proton) {
+            DedicatedCore::NoteRenderThread();
+            ProtonAffinity::OnPresent();
+        } else {
+            DedicatedCore::OnPresent();
+            WindowsScheduling::OnPresent();
+        }
         const auto& state = PerformanceProduct::state;
         D3D11StateCache::OnPresent(*frame, state.boost.d3d11StateCache);
         InstantAltTab::OnPresent(*frame);
@@ -138,10 +153,11 @@ namespace {
         GpuTimer::OnPresent(*frame, measureGpu);
         FrameLimiter::OnPresent();
         PerformanceMonitor::OnPresent(*frame);
-        SystemCheck::OnPresent(*frame);
+        if (!proton) SystemCheck::OnPresent(*frame);
     }
 
     void OnResize() {
+        DisplayRate::Invalidate();
         D3D11StateCache::OnResize();
         HudCache::OnResize();
         GpuTimer::OnResize();

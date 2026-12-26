@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include "src/Hooks/DetourTransaction.h"
+#include "FastClock.h"
 #include "src/Platform/ModuleScanner.h"
 
 #pragma intrinsic(_ReturnAddress)
@@ -71,9 +72,7 @@ namespace {
     }
 
     LONGLONG Ticks() {
-        LARGE_INTEGER now;
-        QueryPerformanceCounter(&now);
-        return now.QuadPart;
+        return FastClock::Ticks();
     }
 
     // Snapshots start at the first frame after each interval, so their rate

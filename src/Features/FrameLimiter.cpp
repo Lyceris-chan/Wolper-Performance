@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include "GpuSync.h"
+#include "Proton.h"
 #include "src/Game/GameContext.h"
 #include "src/Hooks/DetourTransaction.h"
 #include "src/Platform/ModuleScanner.h"
@@ -136,6 +137,13 @@ namespace {
     }
 
     void WaitUntil(const std::int64_t deadline) {
+        if (Proton::Active() && !g_foreground.load(std::memory_order_relaxed)) {
+            // Precision while tabbed out isn't worth a millisecond of busy
+            // waiting on every background frame.
+            const auto remaining = deadline - Now();
+            if (remaining > 0) SleepFor(remaining);
+            return;
+        }
         const std::int64_t spinTicks = TicksFromMicroseconds(kSpinMicroseconds);
         for (std::int64_t remaining = deadline - Now(); remaining > spinTicks; remaining = deadline - Now()) {
             SleepFor(remaining - spinTicks);
@@ -294,7 +302,10 @@ namespace FrameLimiter {
         g_foreground.store(foreground, std::memory_order_relaxed);
 
         const bool timeSync = lowLatency || measureGameTime;
-        g_active = (framesPerSecond > 0 || timeSync) && EnsureFrameEndSyncHook();
+        // Use the Present fallback for a background-only cap under Wine.
+        // Once the game hook has been requested, keep using that path.
+        const bool hookForCap = framesPerSecond > 0 && (foreground || g_syncHooked || !Proton::Active());
+        g_active = (hookForCap || timeSync) && EnsureFrameEndSyncHook();
         if (!timeSync) {
             g_gameTimeMs.store(0.0, std::memory_order_relaxed);
         }
