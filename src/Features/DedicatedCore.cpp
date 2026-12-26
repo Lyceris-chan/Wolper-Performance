@@ -295,4 +295,14 @@ namespace DedicatedCore {
     unsigned long RenderThread() {
         return g_renderThread.load(std::memory_order_relaxed);
     }
+
+    void NoteGameThread() {
+        const DWORD thread = GetCurrentThreadId();
+        if (thread != g_gameThread.load(std::memory_order_relaxed)) g_gameThread.store(thread, std::memory_order_relaxed);
+    }
+
+    void NoteRenderThread() {
+        const DWORD thread = GetCurrentThreadId();
+        if (thread != g_gameThread.load(std::memory_order_relaxed) && thread != g_renderThread.load(std::memory_order_relaxed)) g_renderThread.store(thread, std::memory_order_relaxed);
+    }
 } // namespace DedicatedCore

@@ -23,6 +23,8 @@
 #include "FrameLimiter.h"
 #include "GpuTimer.h"
 #include "MatchHistory.h"
+#include "Proton.h"
+#include "ProtonAffinity.h"
 #include "SlowFrameWatch.h"
 #include "src/State/OverlayState.h"
 #include "src/PerformanceState.h"
@@ -231,6 +233,8 @@ namespace PerformanceMonitor {
         Snapshot g_snapshot;
         GameTelemetry g_displayGame;
         FrameStatistics g_matchFrames;
+        std::uint64_t g_pinnedSamples = 0;
+        std::uint64_t g_foregroundSamples = 0;
         PingStatistics g_matchPing;
 
         Clock::time_point g_lastPresent;
@@ -319,6 +323,7 @@ namespace PerformanceMonitor {
         Clock::time_point g_countFrom;
         // For other threads.
         std::atomic<bool> g_countsMatchFrames{false};
+        std::atomic<bool> g_hostForeground{false};
         bool g_roundOver = false;
         Clock::time_point g_nextForegroundCheck{};
         bool g_cachedForeground = false;
@@ -395,6 +400,9 @@ namespace PerformanceMonitor {
             }
 
             bool Take(SystemSample& out, std::uint64_t& lastGeneration) {
+                // A new sample arrives once a second. Avoid a mutex operation
+                // on every other Present, including when the worker is asleep.
+                if (published_.load(std::memory_order_relaxed) == lastGeneration) return false;
                 std::unique_lock lock(mutex_, std::try_to_lock);
                 if (!lock.owns_lock() || sample_.generation == lastGeneration) return false;
                 out = sample_;
@@ -471,7 +479,7 @@ namespace PerformanceMonitor {
                         sample_.vramUsageMb = vramUsageMb;
                         sample_.vramBudgetMb = vramBudgetMb;
                     }
-                    ++sample_.generation;
+                    published_.store(++sample_.generation, std::memory_order_relaxed);
                     wake_.wait_for(lock, stop, kSystemRefresh, [this] { return !active_ || resetCpu_; });
                 }
             }
@@ -482,6 +490,7 @@ namespace PerformanceMonitor {
             bool resetCpu_ = false;
             Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter_;
             SystemSample sample_;
+            std::atomic<std::uint64_t> published_{0};
             std::jthread thread_; // Last: joins before members above are destroyed.
         };
 
@@ -601,6 +610,7 @@ namespace PerformanceMonitor {
 
         void ResetMatchSamples() {
             g_matchFrames.Reset();
+            g_pinnedSamples = g_foregroundSamples = 0;
             g_matchPing.Reset();
             ResetRecentFrames();
             g_highestShownFps = 0.0;
@@ -618,6 +628,7 @@ namespace PerformanceMonitor {
         }
 
         void ResetMatchSnapshot() {
+            ++g_snapshot.revision;
             g_snapshot.currentFps = 0.0;
             g_snapshot.rollingTenSecondAverageFps = 0.0;
             g_snapshot.frameTimeMs = 0.0;
@@ -660,7 +671,7 @@ namespace PerformanceMonitor {
             g_lastSeenBoostProfile = g_matchBoostProfile;
             g_lastSeenBoost = g_matchBoost;
             g_matchBoostChanged = false;
-            SlowFrameWatch::Restart();
+            if (!Proton::Active()) SlowFrameWatch::Restart();
         }
 
         // Hands the match's statistics to the history. Matches too short to
@@ -676,6 +687,8 @@ namespace PerformanceMonitor {
             record.seconds = g_matchFrames.totalSeconds;
             record.matchSeconds = g_lastMatchSeconds;
             record.frames = g_matchFrames.frameCount;
+            record.pinnedSamples = g_pinnedSamples;
+            record.foregroundSamples = g_foregroundSamples;
             record.averageFps = g_matchFrames.frameCount / g_matchFrames.totalSeconds;
             record.highestFps = g_highestShownFps;
             record.onePercentLow = g_matchFrames.LowFps(0.01);
@@ -695,7 +708,7 @@ namespace PerformanceMonitor {
             record.boostProfile = g_matchBoostProfile;
             record.boost = g_matchBoost;
             record.boostChanged = g_matchBoostChanged || PerformanceProduct::state.boost != g_matchBoost || PerformanceProduct::state.boostProfile != g_matchBoostProfile;
-            record.slowFrames = SlowFrameWatch::Collect();
+            if (!Proton::Active()) record.slowFrames = SlowFrameWatch::Collect();
             // A last stretch of at least half a bucket still counts.
             if (g_timelineBucket.seconds >= MatchHistory::TimelineBucketSeconds * 0.5) PushTimelineBucket();
             MatchHistory::Timeline timeline;
@@ -908,6 +921,11 @@ namespace PerformanceMonitor {
             const bool refreshDerived = g_lastDerivedRefresh.time_since_epoch().count() == 0 || now - g_lastDerivedRefresh >= displayRefresh;
 
             if (refreshDerived) {
+                ++g_snapshot.revision;
+                if (Proton::Active() && foreground && !g_roundOver && now >= g_countFrom) {
+                    ++g_foregroundSamples;
+                    if (ProtonAffinity::CurrentStatus() == ProtonAffinity::Status::Active) ++g_pinnedSamples;
+                }
                 if (frameSeconds > 0.0) {
                     g_snapshot.frameTimeMs = frameSeconds * 1000.0;
                 }
@@ -1132,7 +1150,9 @@ namespace PerformanceMonitor {
         }
     } // namespace
 
-    void CaptureGameTelemetry() {
+    void CaptureGameTelemetry(const bool foreground) {
+        // The shared overlay already checked focus on the game thread.
+        if (Proton::Active() && foreground != g_hostForeground.load(std::memory_order_relaxed)) g_hostForeground.store(foreground, std::memory_order_relaxed);
         static ULONGLONG lastCapture = 0;
         const ULONGLONG now = GetTickCount64();
         if (lastCapture != 0 && now - lastCapture < 100) return;
@@ -1191,7 +1211,9 @@ namespace PerformanceMonitor {
         ApplyPendingGameTelemetry(now);
         if (g_restartRequested.exchange(false, std::memory_order_relaxed) && g_matchActive) RestartStatistics();
 
-        if (g_nextForegroundCheck.time_since_epoch().count() == 0 || now >= g_nextForegroundCheck) {
+        if (Proton::Active()) {
+            g_cachedForeground = g_hostForeground.load(std::memory_order_relaxed);
+        } else if (g_nextForegroundCheck.time_since_epoch().count() == 0 || now >= g_nextForegroundCheck) {
             g_cachedForeground = HookRuntime::window && GetForegroundWindow() == HookRuntime::window;
             g_nextForegroundCheck = now + std::chrono::milliseconds(50);
         }

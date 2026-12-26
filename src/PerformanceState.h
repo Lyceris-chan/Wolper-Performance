@@ -267,6 +267,9 @@ namespace PerformanceProduct {
         bool showGpu = false;
         bool showDisplay = false;
 
+        bool protonOptimizations = true;
+        // Requires a pair of physical cores selected by the Linux launcher.
+        bool protonPinThreads = false;
         // A new install starts on Recommended.
         BoostProfile boostProfile = BoostProfile::Recommended;
         // What the game runs with: the profile's preset, or the user's own
