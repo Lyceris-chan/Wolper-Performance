@@ -1,7 +1,9 @@
 [mod]
-id = "wolper-performance"
-name = "WOLPER Performance"
+id = "wolper-performance-proton"
+name = "WOLPER Performance (Proton)"
 icon = "icon.png"
+readme = "README.md"
+incompatible = ["wolper-performance"]
 
 [[mod.authors]]
 name = "Shiro"

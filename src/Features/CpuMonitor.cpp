@@ -166,7 +166,7 @@ namespace {
             std::condition_variable_any wake;
             std::unique_lock lock(mutex);
             while (!stop.stop_requested() && Watched()) {
-                if (auto snapshot = sampler.Sample({game.load(std::memory_order_relaxed), render.load(std::memory_order_relaxed)})) published.store(std::move(snapshot));
+                if (auto snapshot = sampler.Sample({game.load(std::memory_order_relaxed), render.load(std::memory_order_relaxed)})) std::atomic_store(&published, std::move(snapshot));
                 wake.wait_for(lock, stop, kInterval, [] { return false; });
             }
             // The last snapshot stays published so a reopened menu shows the
@@ -183,7 +183,7 @@ namespace {
         std::atomic<PinnedThread> game{};
         std::atomic<PinnedThread> render{};
         std::atomic<bool> running{false};
-        std::atomic<std::shared_ptr<const Snapshot>> published;
+        std::shared_ptr<const Snapshot> published;
         std::jthread thread; // Last: joins before the state above is destroyed.
     };
 
@@ -304,6 +304,6 @@ namespace CpuMonitor {
             if (g_worker.thread.joinable()) g_worker.thread.join();
             g_worker.thread = std::jthread([](const std::stop_token stop) { g_worker.Run(stop); });
         }
-        return g_worker.published.load();
+        return std::atomic_load(&g_worker.published);
     }
 } // namespace CpuMonitor

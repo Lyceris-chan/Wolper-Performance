@@ -656,7 +656,7 @@ namespace {
 
     struct Worker {
         std::atomic<bool> running{false};
-        std::atomic<std::shared_ptr<const Report>> published;
+        std::shared_ptr<const Report> published;
         std::jthread thread; // Last: joins before the state above is destroyed.
     };
 
@@ -683,7 +683,7 @@ namespace {
 
 namespace SystemCheck {
     std::shared_ptr<const Report> Latest(const bool again) {
-        std::shared_ptr<const Report> report = g_check.published.load();
+        std::shared_ptr<const Report> report = std::atomic_load(&g_check.published);
         if ((report && !again) || g_check.running.exchange(true, std::memory_order_acq_rel)) return report;
         // The previous check has finished, so joining returns at once.
         if (g_check.thread.joinable()) g_check.thread.join();
@@ -691,7 +691,7 @@ namespace SystemCheck {
         g_check.thread = std::jthread([](const std::stop_token stop) {
             std::shared_ptr<const Report> result = Check(stop);
             g_wantAdapter.store(false, std::memory_order_relaxed);
-            g_check.published.store(std::move(result));
+            std::atomic_store(&g_check.published, std::move(result));
             g_check.running.store(false, std::memory_order_release);
         });
         return report;

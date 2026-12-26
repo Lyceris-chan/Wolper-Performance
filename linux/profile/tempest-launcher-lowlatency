@@ -1,0 +1,48 @@
+#!/bin/sh
+# Tempest's Paladins launcher. These are read before Wolper loads.
+export PROTON_DXVK_LOWLATENCY=1
+export DXVK_FRAME_PACE=low-latency
+export DXVK_FRAME_RATE=237
+# Keep DXVK out of exclusive fullscreen under Wayland alongside InstantAltTab.
+export DXVK_CONFIG="${DXVK_CONFIG:+$DXVK_CONFIG;}dxvk.allowFse=False"
+# Wolper shows the FPS and lows. Keep DXVK's shader activity indicator.
+export DXVK_HUD=compiler
+
+# Preserve the existing per-game Mesa cache. DXVK uses the prefix's own
+# %LOCALAPPDATA%/dxvk directory with Windows path semantics.
+export MESA_SHADER_CACHE_DIR="$HOME/Games/Steam/steamapps/shadercache/444090"
+export MESA_DISK_CACHE_SINGLE_FILE=1
+unset DXVK_SHADER_CACHE_PATH
+
+# Give the optional Wolper switch a pair of physical cores. The launcher
+# itself never changes affinity. Skip topology overrides and small CPU sets.
+unset WOLPER_CPU_PAIR
+if [ -z "$PROTON_CPU_TOPOLOGY$WINE_CPU_TOPOLOGY" ] && [ -x /usr/bin/python3 ]; then
+    pair=$(/usr/bin/python3 -I -S - <<'PY'
+import os
+from pathlib import Path
+
+try:
+    allowed = os.sched_getaffinity(0)
+    if max(allowed) >= 64:
+        raise SystemExit
+    cores = {}
+    for cpu in sorted(allowed):
+        cpu_dir = Path(f"/sys/devices/system/cpu/cpu{cpu}")
+        siblings = (cpu_dir/"topology/thread_siblings_list").read_text().strip()
+        if not siblings or siblings in cores:
+            continue
+        rank = cpu_dir/"cpufreq/amd_pstate_prefcore_ranking"
+        speed = int(rank.read_text()) if rank.is_file() else 0
+        cores[siblings] = (-speed, cpu == 0, cpu)
+    if len(cores) >= 4:
+        game, render = sorted(cores.values())[:2]
+        print(f"{game[2]},{render[2]}")
+except (AttributeError, OSError, ValueError):
+    pass
+PY
+    )
+    if [ -n "$pair" ]; then export WOLPER_CPU_PAIR="$pair"; fi
+fi
+
+exec /usr/bin/tempest-launcher "$@"

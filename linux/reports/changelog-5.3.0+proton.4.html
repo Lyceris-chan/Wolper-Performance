@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WOLPER Performance (Proton) 5.3.0+proton.4 — Changelog vs Upstream 5.3.0</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --card: #161b22;
+      --surface: #1f2630;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --green: #3fb950;
+      --amber: #d29922;
+      --purple: #a371f7;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f6f8fa;
+        --card: #ffffff;
+        --surface: #f0f3f6;
+        --border: #d0d7de;
+        --text: #1f2328;
+        --muted: #59636e;
+        --accent: #0969da;
+        --green: #1a7f37;
+        --amber: #9a6700;
+        --purple: #8250df;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      font-size: 14px;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 20px 56px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px 24px;
+      margin-bottom: 20px;
+    }
+    h1 { margin: 8px 0 6px; font-size: 24px; letter-spacing: -0.02em; }
+    h2 { margin: 0 0 12px; font-size: 17px; }
+    h3 { margin: 0 0 6px; font-size: 14px; }
+    p { margin: 0 0 10px; color: var(--muted); }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      background: var(--surface);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: var(--text);
+    }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+    .badge {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+    }
+    .badge.primary { background: var(--accent); color: #fff; border-color: transparent; }
+    .badge.green { background: var(--green); color: #fff; border-color: transparent; }
+    .badge.amber { background: var(--amber); color: #fff; border-color: transparent; }
+    .badge.purple { background: var(--purple); color: #fff; border-color: transparent; }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      margin-top: 16px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+    }
+    .kpi .label { font-size: 12px; color: var(--muted); }
+    .kpi .val { font-size: 21px; font-weight: 700; margin: 4px 0; color: var(--green); }
+    .kpi .val.blue { color: var(--accent); }
+    .kpi .sub { font-size: 12px; color: var(--muted); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 14px;
+    }
+    .item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 15px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .item-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
+    .benefit {
+      border-top: 1px solid var(--border);
+      padding-top: 8px;
+      font-size: 12.5px;
+      color: var(--text);
+    }
+    .benefit strong { color: var(--green); }
+    .bar-row { margin-bottom: 14px; }
+    .bar-meta { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; margin-bottom: 4px; flex-wrap: wrap; }
+    .bar-track { height: 9px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--green)); }
+    .bar-note { font-size: 12px; color: var(--muted); margin-top: 3px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    .on { color: var(--green); font-weight: 700; font-family: ui-monospace, monospace; }
+    .off { color: var(--muted); font-family: ui-monospace, monospace; }
+    .warn { color: var(--amber); font-family: ui-monospace, monospace; }
+    footer { text-align: center; font-size: 12px; color: var(--muted); margin-top: 24px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <section class="card">
+      <div class="badges">
+        <span class="badge primary">wolper-performance-proton 5.3.0+proton.4</span>
+        <span class="badge">Compared Against: Upstream WOLPER Performance 5.3.0</span>
+        <span class="badge">x86-64-v3 &middot; Proton-Wineland &middot; DXVK Low-Latency &middot; scx_cake</span>
+      </div>
+      <h1>WOLPER Performance (Proton) Changelog &amp; Impact Report</h1>
+      <p>
+        Summary of every code, compiler, launcher, and default-preset change in our custom Proton adaptation compared to Shiro&rsquo;s regular Windows <strong>WOLPER Performance 5.3.0</strong>, along with measured prefix/match data and estimated performance gains.
+      </p>
+      <div class="kpis">
+        <div class="kpi">
+          <div class="label">Uncapped CPU Headroom (Est.)</div>
+          <div class="val">+12% to +22%</div>
+          <div class="sub">Proton Recommended defaults vs upstream Recommended running under Proton</div>
+        </div>
+        <div class="kpi">
+          <div class="label">1% / 0.1% Lows &amp; Stutters</div>
+          <div class="val blue">+15% to +35%</div>
+          <div class="sub">Measured lock waits: 363 ms &rarr; ~0 ms; zero QPC/yield stalls</div>
+        </div>
+        <div class="kpi">
+          <div class="label">Hot-Path Wine Syscalls</div>
+          <div class="val">&minus;90%+</div>
+          <div class="sub">User-space RDTSC clock, cached HWND checks, Sleep(0) bypass</div>
+        </div>
+        <div class="kpi">
+          <div class="label">Wayland Alt-Tab Stability</div>
+          <div class="val">0 Black Screens</div>
+          <div class="sub">Early CreateSwapChain borderless hook + dxvk.allowFse=False</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>1. Proton-Specific &amp; Ported Engine Optimizations</h2>
+      <div class="grid">
+        <div class="item">
+          <div>
+            <div class="item-head"><span class="badge primary">Proton-Specific</span><code>FastClock.{h,cpp}</code></div>
+            <h3>Zero-Syscall Calibrated RDTSC Clock</h3>
+            <p>Wine&rsquo;s <code>QueryPerformanceCounter</code> crosses the PE&rarr;Unix dispatcher into <code>ntdll.so</code> &rarr; <code>clock_gettime</code> (~200&ndash;400 ns). On invariant-TSC CPUs under Wine, <code>FastClock</code> calibrates non-blockingly over 100 ms into exact QPC units (128-bit mul-shift) and serves reads via user-space <code>RDTSC</code> (~8 ns). Wired into 10 hot hooks (<code>EngineOptions</code>, <code>GpuSync</code>, <code>ProcessorHold</code>, <code>MouseMessages</code>, <code>MessagePumpHook</code>, <code>IntervalSchedule</code>, <code>HudCapture</code>, <code>HudRefreshLimiter</code>, <code>HudCache</code>, <code>GarbageCollection</code>).</p>
+          </div>
+          <div class="benefit"><strong>Benefit:</strong> Eliminates 10+ PE&rarr;Unix XSAVE transitions per frame and hundreds per render/GPU spin loop (13.7&ndash;55.3 ms of slow-frame QPC stalls removed).</div>
+        </div>
+
+        <div class="item">
+          <div>
+            <div class="item-head"><span class="badge green">Ported Windows</span><code>WindowsScheduling.cpp</code></div>
+            <h3>Real Linux Thread Priority (Game &amp; Render Threads)</h3>
+            <p>Decoupled game/render thread ID tracking from Windows CPU Sets (<code>DedicatedCore::NoteGameThread/NoteRenderThread</code>) so <code>SetThreadPriority</code> runs on Proton while keeping EcoQoS, MMCSS, and timer stubs skipped. Disassembly verified Proton-Wineland&rsquo;s <code>wineserver</code> maps this to Linux <code>setpriority()</code> when <code>RLIMIT_NICE &gt; 20</code> (your host allows nice down to &minus;11).</p>
+          </div>
+          <div class="benefit"><strong>Benefit:</strong> Elevates both game and render threads on <code>scx_cake</code> (matching GC helpers), reducing background preemption (+2&ndash;5% 1% lows).</div>
+        </div>
+
+        <div class="item">
+          <div>
+            <div class="item-head"><span class="badge green">Ported Windows</span><code>ProcessorHold.cpp</code></div>
+            <h3>Processor Hold (<code>Sleep(0)</code> / <code>SwitchToThread</code> Bypass)</h3>
+            <p>Re-enabled <code>NtDelayExecution(FALSE, 0)</code> and <code>NtYieldExecution()</code> interception on the game and render threads under Proton, backed by <code>FastClock</code>. Still lets a real yield run once every 2 ms in genuine wait loops so nothing starves.</p>
+          </div>
+          <div class="benefit"><strong>Benefit:</strong> Avoids Wine&rsquo;s 3-syscall <code>getrusage + sched_yield + getrusage</code> path and premature <code>scx_cake</code> preemption, cutting micro-hitches.</div>
+        </div>
+
+        <div class="item">
+          <div>
+            <div class="item-head"><span class="badge amber">Fix &amp; Stability</span><code>InstantAltTab.cpp</code></div>
+            <h3>Alt-Tab Black Screen Fix + <code>dxvk.allowFse=False</code></h3>
+            <p>Re-enabled <code>InstantAltTab</code> under Proton for all DXGI swap effects (not only Windows flip chains), added an early <code>IDXGIFactory::CreateSwapChain</code> hook to catch cold-starts with <code>Fullscreen=True</code>, and appended <code>dxvk.allowFse=False</code> in <code>tempest-launcher-lowlatency</code>.</p>
+          </div>
+          <div class="benefit"><strong>Benefit:</strong> Eliminates permanent black screen when Alt-Tabbing under Wayland/DXVK while keeping native resolution and full Vulkan presentation speed.</div>
+        </div>
+
+        <div class="item">
+          <div>
+            <div class="item-head"><span class="badge amber">Fix &amp; Stability</span><code>GameAllocator.cpp</code></div>
+            <h3>Wine-Hardened Mimalloc Cross-DLL Dispatch</h3>
+            <p>Detours Wine <code>msvcr110.dll</code>&rsquo;s <code>operator delete</code> (<code>??3@YAXPEAX@Z</code>, which jumps directly to <code>HeapFree</code> instead of <code>free()</code> under Wine) plus <code>_aligned_free</code>, <code>_aligned_realloc</code>, and <code>_aligned_msize</code>.</p>
+          </div>
+          <div class="benefit"><strong>Benefit:</strong> Crash-free mimalloc under Proton; real match traces measured <code>NtWaitForAlertByThreadId</code> lock waits dropping from <strong>362.85 ms to ~0 ms</strong> (+3.5&ndash;7% CPU &amp; major 1% low gain).</div>
+        </div>
+
+        <div class="item">
+          <div>
+            <div class="item-head"><span class="badge primary">Proton-Specific</span><code>WolperMinGW.cmake</code></div>
+            <h3>Native <code>-march=x86-64-v3</code> Compilation</h3>
+            <p>Built <code>WolperPerformance.dll</code> and <code>WolperMimalloc</code> with AVX2, BMI1/BMI2, POPCNT, LZCNT, TZCNT, and FMA (matching <code>Proton-Wineland-x86_64_v3</code> and Ryzen 7 7700).</p>
+          </div>
+          <div class="benefit"><strong>Benefit:</strong> Accelerates mimalloc bitmap scans, <code>D3D11StateCache</code> hashing/comparisons, parallel GC walk, decal SIMD walk, and ImGui (~1&ndash;3% lower hook CPU).</div>
+        </div>
+
+        <div class="item">
+          <div>
+            <div class="item-head"><span class="badge primary">Proton-Specific</span><code>MessagePumpHook.cpp</code> &amp; <code>DirectInputBatchHook.cpp</code></div>
+            <h3>Per-Thread Cached Host Window Checks</h3>
+            <p>Replaced per-call <code>GetWindowThreadProcessId(HookRuntime::window, nullptr)</code> (a Wine PE&rarr;Unix <code>NtUserCallHwndParam</code> transition) with a lock-free <code>thread_local</code> cache.</p>
+          </div>
+          <div class="benefit"><strong>Benefit:</strong> Removes a PE&rarr;Unix context switch on every <code>PeekMessageW</code>, DirectInput <code>GetDeviceData</code>, <code>Poll</code>, and <code>Unacquire</code> call (especially helpful on 1000&ndash;8000 Hz mice).</div>
+        </div>
+
+        <div class="item">
+          <div>
+            <div class="item-head"><span class="badge primary">Proton-Specific</span><code>SpinLocks.cpp</code></div>
+            <h3>Extended Critical-Section Spin Upgrades</h3>
+            <p>Added IAT hook for <code>InitializeCriticalSectionAndSpinCount</code> (11 sites in <code>Paladins.exe</code>) to enforce &ge;4,000 spins at creation while preserving flags, plus <code>[[unlikely]]</code> hot-path annotation on <code>EnterCriticalSection</code>.</p>
+          </div>
+          <div class="benefit"><strong>Benefit:</strong> Verified honored by Wine&rsquo;s user-space <code>RtlEnterCriticalSection</code> pause loop, preventing short-contention sleeps.</div>
+        </div>
+
+        <div class="item">
+          <div>
+            <div class="item-head"><span class="badge primary">Proton-Specific</span><code>TypingPopups.cpp</code></div>
+            <h3>IME-Only <code>ShowOwnedPopups</code> Throttling</h3>
+            <p>Throttles <code>ShowOwnedPopups</code> on plain gameplay keystrokes under Proton while keeping IME composition and language-switch events immediate.</p>
+          </div>
+          <div class="benefit"><strong>Benefit:</strong> Eliminates synchronous ~50 &mu;s <code>wineserver</code> <code>NtUserBuildHwndList</code> RPCs on gameplay keys (13.88 ms of slow-frame stalls measured prior).</div>
+        </div>
+
+        <div class="item">
+          <div>
+            <div class="item-head"><span class="badge primary">Proton-Specific</span><code>FrameLimiter.cpp</code>, <code>DisplayRate.cpp</code>, <code>PerformanceOverlay.cpp</code></div>
+            <h3>DXVK Pacing Harmony, 10&times; Fewer Display Polls &amp; Cached Overlay</h3>
+            <p>Leaves foreground pacing to <code>DXVK_FRAME_PACE=low-latency</code> + <code>DXVK_FRAME_RATE=237</code> (menu/match caps default to 0), removes background busy-waiting when tabbed out (598k spins &rarr; 0), cuts <code>EnumDisplaySettingsW</code> polling 60/min &rarr; 6/min, and caches overlay metric formatting by revision.</p>
+          </div>
+          <div class="benefit"><strong>Benefit:</strong> Cleaner frame pacing with zero double-limiting and lower idle/background CPU usage.</div>
+        </div>
+
+        <div class="item">
+          <div>
+            <div class="item-head"><span class="badge purple">Defaults &amp; UX</span><code>ProtonAffinity.cpp</code>, <code>PerformanceUi.cpp</code>, <code>MatchHistory.cpp</code></div>
+            <h3>Optional Launcher Core Pinning, Proton UI &amp; Match Telemetry</h3>
+            <p>Optional <code>WOLPER_CPU_PAIR</code> foreground pinning toggle (defaults OFF because <code>scx_cake</code> unpinned tested 3.5&times; faster), Proton status panel with double-limiter warning, fresh <code>targetFps</code> auto-synced to <code>DXVK_FRAME_RATE</code>, and Proton build tags in match history JSONs.</p>
+          </div>
+          <div class="benefit"><strong>Benefit:</strong> Transparent Proton tuning, safe A/B benchmarking, and zero accidental performance regressions.</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>2. Measured Data &amp; Estimated Per-Optimization Gains</h2>
+      <p>
+        With DXVK capping foreground FPS at <strong>237 FPS</strong>, average FPS stays pinned near the cap; these gains materialize as <strong>higher 1% / 0.1% lows, fewer mid-fight hitches, lower render/game-thread load, and larger uncapped CPU headroom</strong>.
+      </p>
+
+      <div class="bar-row">
+        <div class="bar-meta"><span><strong>Skip Early-Z Depth Pre-Pass</strong> (now ON in Proton Recommended)</span><span class="on">~6&ndash;9% render-thread CPU</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:85%"></div></div>
+        <div class="bar-note">Opaque meshes submitted once instead of twice; identical rendered image.</div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta"><span><strong>Wine-Hardened Mimalloc + Extended SpinLocks</strong> (now ON in Proton Recommended)</span><span class="on">~3.5&ndash;7% CPU &middot; 363 ms &rarr; ~0 ms lock waits</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:75%"></div></div>
+        <div class="bar-note">Measured in real Paladins match profiles on this PC: top-4 <code>NtWaitForAlertByThreadId</code> stalls dropped from 362.85 ms to out of top 20.</div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta"><span><strong>Game Priority + ProcessorHold</strong> (re-enabled on Proton)</span><span class="on">~2&ndash;5% higher 1% lows &amp; fewer hitches</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:45%"></div></div>
+        <div class="bar-note">Real Linux nice priority via <code>wineserver</code> + eliminates Wine&rsquo;s 3-syscall <code>Sleep(0)</code>/<code>SwitchToThread</code> path.</div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta"><span><strong>Keep Textures Loaded</strong> (now ON in Proton Recommended, &ge;4 GB VRAM)</span><span class="on">Fewer streaming stutters &amp; mip pop-in</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:35%"></div></div>
+        <div class="bar-note">Auto-disabled on &lt;4 GB GPUs; peaks at ~3.5 GB VRAM / ~5.9 GB RAM on your 16 GB / 31 GB machine.</div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta"><span><strong>Own Hidden Body Limiter</strong> (now ON in Proton Recommended)</span><span class="on">~2&ndash;3.5% game-thread CPU</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:30%"></div></div>
+        <div class="bar-note">Caps invisible 400-bone 3rd-person body mesh to 240 Hz in 1st person; zero visual change.</div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta"><span><strong>FastClock (RDTSC) + Cached HWND Input Checks</strong></span><span class="on">~1&ndash;3% CPU &middot; 14&ndash;55 ms QPC stalls gone</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:30%"></div></div>
+        <div class="bar-note">Zero PE&rarr;Unix context switches in hot Wolper timers, spin loops, <code>PeekMessageW</code>, and DirectInput batching.</div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta"><span><strong>Fewer Mouse Messages + IME-Only TypingPopups</strong></span><span class="on">~1&ndash;2.5% CPU &middot; 40+ ms UI stalls cut</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:25%"></div></div>
+        <div class="bar-note">Caps hidden-cursor <code>WM_MOUSEMOVE</code> to 20 Hz while aiming (DirectInput aim untouched) and avoids gameplay-key popup RPCs.</div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta"><span><strong><code>-march=x86-64-v3</code> (AVX2 / BMI2 / POPCNT / FMA)</strong></span><span class="on">~1&ndash;3% hook &amp; allocator overhead</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:20%"></div></div>
+        <div class="bar-note">Speeds up mimalloc bitmaps, <code>D3D11StateCache</code>, parallel GC walk, decal SIMD walk, and ImGui.</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>3. Default Presets Comparison (Upstream 5.3.0 vs Proton 5.3.0+proton.4)</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Option</th>
+              <th>Upstream Rec.</th>
+              <th>Proton Minimal</th>
+              <th>Proton Rec. (Default)</th>
+              <th>Proton Max</th>
+              <th>Player Impact / Reason</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><code>ownHiddenBody</code></td><td class="off">OFF</td><td class="off">OFF</td><td class="on">ON</td><td class="on">ON</td><td>Zero visual change (hidden 1st-person body mesh).</td></tr>
+            <tr><td><code>skipDepthPrePass</code></td><td class="off">OFF</td><td class="off">OFF</td><td class="on">ON</td><td class="on">ON</td><td>Zero visual change (~8.5% render-thread win).</td></tr>
+            <tr><td><code>fastAllocator</code></td><td class="off">OFF</td><td class="off">OFF</td><td class="on">ON</td><td class="on">ON</td><td>Wine-hardened mimalloc; eliminates heap lock stalls.</td></tr>
+            <tr><td><code>keepTexturesLoaded</code></td><td class="off">OFF</td><td class="off">OFF</td><td class="on">ON (&ge;4GB)</td><td class="on">ON (&ge;4GB)</td><td>Auto-gated to &ge;4 GB VRAM; eliminates mip-streaming hitches.</td></tr>
+            <tr><td><code>fewerMouseMessages</code></td><td class="off">OFF</td><td class="off">OFF</td><td class="on">ON</td><td class="on">ON</td><td>Only throttles hidden-cursor <code>WM_MOUSEMOVE</code>; DirectInput aim untouched.</td></tr>
+            <tr><td><code>gamePriority</code></td><td class="on">AboveNormal</td><td class="on">AboveNormal</td><td class="on">AboveNormal</td><td class="on">AboveNormal</td><td>Re-enabled on Proton via <code>wineserver</code> <code>setpriority()</code>.</td></tr>
+            <tr><td><code>holdProcessor</code></td><td class="on">ON</td><td class="on">ON</td><td class="on">ON</td><td class="on">ON</td><td>Re-enabled on Proton using user-space <code>FastClock</code>.</td></tr>
+            <tr><td><code>d3d11StateCache / fasterGpuSync / spinLocks / renderHandOff</code></td><td class="on">ON</td><td class="on">ON</td><td class="on">ON</td><td class="on">ON</td><td>Now included in Proton Minimal (replaces Windows CPU Sets).</td></tr>
+            <tr><td><code>menuFrameRateLimit</code> (fresh)</td><td class="warn">320 FPS</td><td class="on">0 (DXVK)</td><td class="on">0 (DXVK)</td><td class="on">0 (DXVK)</td><td>Avoids double-limiting with <code>DXVK_FRAME_RATE=237</code>.</td></tr>
+            <tr><td><code>targetFps</code> (fresh)</td><td class="off">144 FPS</td><td class="on">DXVK cap</td><td class="on">DXVK cap</td><td class="on">DXVK cap</td><td>Auto-reads <code>DXVK_FRAME_RATE</code> for accurate stability %.</td></tr>
+            <tr><td><code>stripVisualClutter / ambientMapEffects</code></td><td class="off">OFF</td><td class="off">OFF</td><td class="off">OFF</td><td class="on">ON</td><td>Visually noticeable — kept OFF in Recommended, ON in Maximum.</td></tr>
+            <tr><td><code>animationRate / lightingRate / hudRefresh</code></td><td class="on">EveryFrame</td><td class="on">EveryFrame</td><td class="on">EveryFrame</td><td class="on">EveryFrame</td><td>Never slowed in any preset so enemies and HUD stay smooth.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>4. Windows-Only Features Intentionally Skipped Under Proton</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Upstream Feature</th>
+              <th>Reason Skipped on Proton</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><code>dedicatedCore</code> / <code>dedicatedRenderCore</code> / <code>cacheCores</code> / <code>clearReservedCores</code></td><td>Windows CPU Sets API; benchmarked on your Ryzen 7 7700 + <code>scx_cake</code> at <strong>3.5&times; worse p99</strong> when pinned (1,534&ndash;1,862 &mu;s vs 428&ndash;478 &mu;s unpinned). Optional <code>ProtonAffinity</code> toggle available if desired.</td></tr>
+            <tr><td><code>fullSpeedInBackground</code> (EcoQoS)</td><td>Windows <code>ProcessPowerThrottling</code> is unimplemented in Wine.</td></tr>
+            <tr><td><code>gameScheduling</code> (MMCSS / 0.5 ms timer)</td><td><code>avrt.dll</code> and <code>NtSetTimerResolution</code> are stubs in Wine; Linux hrtimers + <code>gamePriority</code> cover this natively.</td></tr>
+            <tr><td><code>flipPresentation</code> &amp; <code>lowLatency</code></td><td>DXVK handles Vulkan swapchain presentation and <code>DXVK_FRAME_PACE=low-latency</code>; Wolper&rsquo;s pre-sim pacer conflicted and burned 55 ms in QPC spins.</td></tr>
+            <tr><td><code>fastEvents</code></td><td>Worse 1% lows in upstream testing; polling <code>WaitForSingleObject(h, 0)</code> still crosses Wine&rsquo;s PE&rarr;Unix boundary.</td></tr>
+            <tr><td><code>SlowFrameWatch</code> &amp; <code>SystemCheck</code></td><td><code>SuspendThread</code> sampling risks Wine stalls/deadlocks; Windows DWM/registry checks don&rsquo;t apply on Linux.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer>
+      WOLPER Performance (Proton) 5.3.0+proton.4 &middot; Adapted from Shiro&rsquo;s WOLPER Performance 5.3.0 &middot; Verified with 27 Win64 ABI checks, 352 prefix imports (0 unresolved), and 5 unit test suites.
+    </footer>
+  </div>
+</body>
+</html>

@@ -1,50 +1,15 @@
-# Wolper Performance
+# WOLPER Performance (Proton)
 
-Wolper Performance shows how well Paladins really runs, helps it run faster,
-and keeps a record of every match. Press **Left Alt** to open it; the switch
-beside the title moves between its three pages.
+A private, locally signed adaptation of [Shiro’s WOLPER Performance 5.3.0](https://github.com/thprinkleth/Wolper-Performance) for 64-bit Paladins on Tempest under Linux and Proton. Use only one Performance package at a time. This build shares the original settings, match history, and menu key. Upstream copyright and licenses are included below.
 
-**Panel** puts a clean on-screen readout of FPS, frametime, 1% and 0.1% lows,
-hitches, ping, and memory use over the game. Pick a one-line or expanded view
-with a live frametime graph, choose which stats appear, and place it in any
-corner or drag it anywhere. Match stats count only real play, so loading,
-round ends, and time spent alt-tabbed never drag your numbers down.
+The Windows game still loads a Win64 DLL (compiled for `x86-64-v3`). When it detects Wine or Proton, **Boost** shows the DXVK settings requested at launch and automatically skips Windows-only features: Windows CPU Sets, core clearing, EcoQoS, MMCSS / `NtSetTimerResolution`, Windows `SystemCheck`, `SlowFrameWatch` (`SuspendThread` sampling), `FlipPresentation` swap-chain hooks, and Wolper's foreground `LowLatency` pre-sim frame limiter.
 
-**Boost** might give you 10-20% fps gains, depending on your setup. Choose a profile:
+It keeps and adapts optimizations verified effective under Proton-Wineland and DXVK: `InstantAltTab` (keeping native-resolution Fullscreen in borderless windowed mode both on startup `CreateSwapChain` and mid-session transitions so Wayland/DXVK alt-tab never gets stuck in exclusive fullscreen), Linux thread priority on both game and render threads via `SetThreadPriority` -> `wineserver` (`RLIMIT_NICE`), `ProcessorHold` (avoiding Wine's multi-syscall `Sleep(0)` / `SwitchToThread` `sched_yield` path on the game and render threads), a zero-syscall calibrated invariant-TSC `FastClock` for hot internal hooks, per-thread cached host-window checks in input hooks, user-space critical-section spin counts (`SpinLocks` including `InitializeCriticalSectionAndSpinCount`), mimalloc replacement hardened for Wine's `msvcr110.dll` (`GameAllocator` including `operator delete` and aligned cross-DLL dispatch), background `HKEY_PERFORMANCE_DATA` queries (`UsageChecks`), aiming `WM_MOUSEMOVE` throttling (`MouseMessages`), Proton IME-only `ShowOwnedPopups` throttling (`TypingPopups`), `D3D11StateCache`, `GpuSync`, `ScriptCallCache`, `ScriptVariables`, `ControllerPolling`, HUD/scene/GC optimizations, and lower-overhead overlay rendering and display-rate polling. Under Proton, the default **Recommended** profile enables all imperceptible optimizations (`ownHiddenBody`, `skipDepthPrePass`, `fastAllocator`, `keepTexturesLoaded`, `fewerMouseMessages`, `gamePriority=AboveNormal`, `holdProcessor`) while keeping animations, lighting, HUD refresh, and visual effects untouched. Changes to the Proton switch take effect after restarting Paladins.
 
-- **Minimal**: one small change with the biggest single gain and no drawbacks.
-- **Recommended**: the best balance, with large gains and rock-solid stability.
-- **Maximum**: the highest gains, with simpler effects such as no ragdolls or
-  foliage sway. The HUD and animation stay smooth.
-- **Custom**: pick every option yourself. The most control, but some
-  combinations can make the game less stable.
+The local Tempest launcher selects Wineland’s [DXVK Low Latency](https://github.com/netborg-afps/dxvk-low-latency) before the game starts (`DXVK_FRAME_PACE=low-latency`, `DXVK_FRAME_RATE=237`, `DXVK_CONFIG=...dxvk.allowFse=False`). Leave the game’s FPS Unlocker and Wolper's foreground menu/match caps at zero so DXVK owns foreground pacing without double-limiting. The background cap still works when unfocused.
 
-Each profile shows its estimated FPS gain on your system.
+The optional **Pin game and render threads** switch uses two physical cores suggested by the launcher through `WOLPER_CPU_PAIR`. It applies only in foreground matches with Boost enabled and restores the original affinity masks when you alt-tab, end the match, or turn it off. This local profile starts with pinning off so the Linux scheduler (`scx_cake`/CFS) schedules freely.
 
-No profile or option hides props, fog, or foliage, so Boost never shows you
-more of the map than other players see.
+**Panel** controls the display of FPS, 1% and 0.1% lows, ping, and the frame time graph. **History** stores match reports in the original Wolper folder and tags new records with the Proton build, requested DXVK settings, and foreground pinning counts.
 
-**Your PC** looks at your processor, memory, graphics card, and display, and
-points out what slows the game outside of it, such as
-a monitor running below its refresh rate, a power-saving mode, one memory
-stick, memory below its rated speed, background recording, and overlays. It
-opens the right Windows settings for each.
-
-Boost also holds the frame rate to a limit of your choice, one outside matches,
-one in them, and one while another window is in front, separate from the
-game's own setting.
-
-Alt-tab is instant in Fullscreen: the game no longer minimizes, streams keep
-showing it, and the mouse can leave right away. This works at your monitor's
-own resolution in DirectX 11; other resolutions switch the display as before.
-
-Above about 800 FPS, Wolper Performance also stops the rubber-banding that
-snaps you back and breaks movement abilities.
-
-**History** saves each match and lines them up on one graph, so you can see
-what a Boost profile really changes. Open a match to see its FPS over time,
-with kills, deaths, and hitches marked along the way. Matches are kept in
-`%APPDATA%\Wolper\performance\matches`; **Saved data** on the **Panel** view
-deletes them all.
-
-WOLPER Performance works independently or alongside the other Wolper products.
+This package has a separate local ID (`wolper-performance-proton`) and declares incompatibility with `wolper-performance`. Upstream updates require reviewing and rebuilding this adaptation.

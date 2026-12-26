@@ -1,0 +1,225 @@
+--- upstream/runtime/CMakeLists.txt	2026-12-26 12:15:42.731116490 +0100
++++ source/runtime/CMakeLists.txt	2026-12-26 21:28:57.070560485 +0100
+@@ -92,6 +92,13 @@
+ set_target_properties(wolper_runtime_source_catalog PROPERTIES
+     FOLDER "Wolper/Source Catalogs")
+ 
++set(WOLPER_SDK_DIR "${WOLPER_RUNTIME_ROOT}/SDK")
++set(WOLPER_KIERO_SOURCE "${WOLPER_RUNTIME_ROOT}/ext/kiero/kiero.cpp")
++set(WOLPER_DETOURS_DIR "${WOLPER_RUNTIME_ROOT}/ext/Detours/src")
++if(MINGW)
++    include(cmake/WolperMinGW.cmake)
++endif()
++
+ if(NOT TARGET wolper_minhook)
+     add_library(wolper_minhook STATIC
+         ext/kiero/minhook/src/buffer.c
+@@ -104,29 +111,30 @@
+ 
+ if(NOT TARGET WolperModSdk)
+     add_library(WolperModSdk STATIC
+-        "${WOLPER_RUNTIME_ROOT}/SDK/PL_Basic.cpp"
+-        "${WOLPER_RUNTIME_ROOT}/SDK/PL_Core_functions.cpp"
+-        "${WOLPER_RUNTIME_ROOT}/SDK/PL_Engine_functions.cpp"
+-        "${WOLPER_RUNTIME_ROOT}/SDK/PL_GFxUI_functions.cpp"
+-        "${WOLPER_RUNTIME_ROOT}/SDK/PL_TgGame_functions.cpp"
+-        "${WOLPER_RUNTIME_ROOT}/SDK/PL_TgClient_functions.cpp")
++        "${WOLPER_SDK_DIR}/PL_Basic.cpp"
++        "${WOLPER_SDK_DIR}/PL_Core_functions.cpp"
++        "${WOLPER_SDK_DIR}/PL_Engine_functions.cpp"
++        "${WOLPER_SDK_DIR}/PL_GFxUI_functions.cpp"
++        "${WOLPER_SDK_DIR}/PL_TgGame_functions.cpp"
++        "${WOLPER_SDK_DIR}/PL_TgClient_functions.cpp")
+     target_include_directories(WolperModSdk PRIVATE
+         "${WOLPER_RUNTIME_ROOT}")
+-    target_compile_options(WolperModSdk PRIVATE
+-        /MP /bigobj /EHsc /Gy /Gw)
++    if(MSVC)
++        target_compile_options(WolperModSdk PRIVATE /MP /bigobj /EHsc /Gy /Gw)
++    endif()
+     set_target_properties(WolperModSdk PROPERTIES
+         MSVC_RUNTIME_LIBRARY "MultiThreaded"
+         FOLDER "Wolper/Dependencies")
+ endif()
+ if(NOT TARGET WolperDetours)
+     add_library(WolperDetours STATIC
+-        "${WOLPER_RUNTIME_ROOT}/ext/Detours/src/detours.cpp"
+-        "${WOLPER_RUNTIME_ROOT}/ext/Detours/src/modules.cpp"
+-        "${WOLPER_RUNTIME_ROOT}/ext/Detours/src/disasm.cpp"
+-        "${WOLPER_RUNTIME_ROOT}/ext/Detours/src/image.cpp"
+-        "${WOLPER_RUNTIME_ROOT}/ext/Detours/src/creatwth.cpp")
++        "${WOLPER_DETOURS_DIR}/detours.cpp"
++        "${WOLPER_DETOURS_DIR}/modules.cpp"
++        "${WOLPER_DETOURS_DIR}/disasm.cpp"
++        "${WOLPER_DETOURS_DIR}/image.cpp"
++        "${WOLPER_DETOURS_DIR}/creatwth.cpp")
+     target_include_directories(WolperDetours PUBLIC
+-        "${WOLPER_RUNTIME_ROOT}/ext/Detours/src")
++        "${WOLPER_DETOURS_DIR}")
+     target_compile_definitions(WolperDetours PRIVATE
+         WIN32_LEAN_AND_MEAN NOMINMAX)
+     set_target_properties(WolperDetours PROPERTIES
+@@ -145,7 +153,9 @@
+         MSVC_RUNTIME_LIBRARY "MultiThreaded"
+         FOLDER "Wolper/Dependencies")
+ endif()
+-include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/WolperLzma.cmake")
++if(EXISTS "${WOLPER_RUNTIME_ROOT}/ext/xz/src/liblzma")
++    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/WolperLzma.cmake")
++endif()
+ # Tempest's game-file reader (ext/tempest) and UpkTool, which calls it, built
+ # only for products that link it. Cargo builds the reader from src/Game/upk;
+ # every build folder shares one cargo folder, so later presets only check it.
+@@ -217,6 +227,7 @@
+     "${WOLPER_RUNTIME_ROOT}/src/State/OverlayState.cpp"
+     "${WOLPER_RUNTIME_ROOT}/src/State/StreamerMode.cpp"
+     "${WOLPER_RUNTIME_ROOT}/src/Platform/DebugLog.cpp"
++    "${WOLPER_RUNTIME_ROOT}/src/Platform/FastClock.cpp"
+     "${WOLPER_RUNTIME_ROOT}/src/Platform/ProcessThreads.cpp"
+     "${WOLPER_RUNTIME_ROOT}/src/Platform/ReadableMemory.cpp"
+     "${WOLPER_RUNTIME_ROOT}/src/Game/GameContext.cpp"
+@@ -274,7 +285,7 @@
+ add_library(WolperRuntime OBJECT
+     ${WOLPER_RUNTIME_COMMON_SOURCES}
+     ${IMGUI_SOURCES}
+-    "${WOLPER_RUNTIME_ROOT}/ext/kiero/kiero.cpp")
++    "${WOLPER_KIERO_SOURCE}")
+ # CMake can lag behind preview/newly released MSVC compiler versions and
+ # leave their compile-feature table empty. MSVC's standard switch is stable,
+ # so set it directly while retaining feature negotiation elsewhere.
+@@ -292,7 +303,7 @@
+ target_include_directories(WolperRuntime PUBLIC
+     "${WOLPER_RUNTIME_ROOT}"
+     "${WOLPER_RUNTIME_ROOT}/ext/kiero/minhook/src"
+-    "${WOLPER_RUNTIME_ROOT}/ext/Detours/src")
++    "${WOLPER_DETOURS_DIR}")
+ target_compile_definitions(WolperRuntime PUBLIC
+     WIN32 _WINDOWS _USRDLL WIN32_LEAN_AND_MEAN NOMINMAX
+     _CRT_SECURE_NO_WARNINGS WINDOWS_IGNORE_PACKING_MISMATCH
+@@ -300,14 +311,13 @@
+     IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
+ # /GR- drops RTTI: nothing in the runtime, products or ImGui uses dynamic_cast
+ # or typeid, so the type-info tables are dead weight and a recovery aid.
+-target_compile_options(WolperRuntime PUBLIC
+-    /MP /bigobj /EHsc /Gy /Gw /GR-)
++if(MSVC)
++    target_compile_options(WolperRuntime PUBLIC /MP /bigobj /EHsc /Gy /Gw /GR-)
+ # Wolper's own sources build with /W4; ImGui and kiero keep the default level,
+ # and the generated SDK headers count as external.
+-set_source_files_properties(${WOLPER_RUNTIME_COMMON_SOURCES} PROPERTIES
+-    COMPILE_OPTIONS /W4)
+-target_compile_options(WolperRuntime PUBLIC
+-    "/external:I${WOLPER_RUNTIME_ROOT}/SDK" /external:W0)
++    set_source_files_properties(${WOLPER_RUNTIME_COMMON_SOURCES} PROPERTIES COMPILE_OPTIONS /W4)
++    target_compile_options(WolperRuntime PUBLIC "/external:I${WOLPER_RUNTIME_ROOT}/SDK" /external:W0)
++endif()
+ # clang-cl warns about brace elision, which MSVC accepts.
+ if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+     target_compile_options(WolperRuntime PUBLIC -Wno-missing-braces)
+@@ -315,6 +325,9 @@
+ target_link_libraries(WolperRuntime PUBLIC
+     WolperModSdk cfgmgr32 d3d11 d3d9 dinput8 dxgi dxguid hid imm32 ole32 windowscodecs winmm
+     winhttp ws2_32 wolper_minhook WolperDetours)
++if(MINGW)
++    target_link_libraries(WolperRuntime PUBLIC dwmapi)
++endif()
+ 
+ # Lets a product build selected sensitive sources through the obfuscation
+ # toolchain, gated by WOLPER_OBFUSCATE (OFF by default).
+@@ -481,13 +494,21 @@
+     if(WOLPER_BENCH)
+         target_compile_definitions(${ARG_TARGET} PRIVATE WOLPER_BENCH=1)
+     endif()
+-    target_compile_options(${ARG_TARGET} PRIVATE /W4)
+-    set(WOLPER_LINK_OPTIONS /OPT:REF /OPT:ICF)
+-    if(WOLPER_SHIP_SYMBOLS)
++    if(MINGW)
++        set_target_properties(${ARG_TARGET} PROPERTIES PREFIX "")
++        set(WOLPER_LINK_OPTIONS -static -Wl,--gc-sections,--icf=safe,--no-insert-timestamp)
++        if(NOT WOLPER_SHIP_SYMBOLS)
++            list(APPEND WOLPER_LINK_OPTIONS -s)
++        endif()
++    else()
++        target_compile_options(${ARG_TARGET} PRIVATE /W4)
++        set(WOLPER_LINK_OPTIONS /OPT:REF /OPT:ICF)
++    endif()
++    if(MSVC AND WOLPER_SHIP_SYMBOLS)
+         # %_PDB% stores only the PDB file name in the debug directory, never an
+         # absolute machine path.
+         list(APPEND WOLPER_LINK_OPTIONS /DEBUG /PDBALTPATH:%_PDB%)
+-    else()
++    elseif(MSVC)
+         # Drop the debug directory, so the shipped image carries no PDB path and
+         # no symbol name table.
+         list(APPEND WOLPER_LINK_OPTIONS /DEBUG:NONE)
+--- upstream/runtime/cmake/WolperObfuscatedLib.cmake	2026-12-26 12:15:43.288768043 +0100
++++ source/runtime/cmake/WolperObfuscatedLib.cmake	2026-12-26 12:19:20.734484458 +0100
+@@ -107,7 +107,9 @@
+     if(NOT WOLPER_OBFUSCATE)
+         add_library(${TARGET} OBJECT ${ARG_SOURCES})
+         target_precompile_headers(${TARGET} REUSE_FROM WolperRuntime)
+-        target_compile_options(${TARGET} PRIVATE /W4)
++        if(MSVC)
++            target_compile_options(${TARGET} PRIVATE /W4)
++        endif()
+         if(ARG_INCLUDE_DIRS)
+             target_include_directories(${TARGET} PRIVATE ${ARG_INCLUDE_DIRS})
+         endif()
+--- upstream/runtime/src/Hooks/MessagePumpHook.cpp	2026-12-26 12:15:47.927553217 +0100
++++ source/runtime/src/Hooks/MessagePumpHook.cpp	2026-12-26 21:28:57.091561963 +0100
+@@ -3,6 +3,7 @@
+ #include "DetourTransaction.h"
+ #include "HookRuntime.h"
+ #include "src/Platform/DebugLog.h"
++#include "src/Platform/FastClock.h"
+ 
+ namespace {
+     using PeekMessageW_t = BOOL(WINAPI*)(LPMSG, HWND, UINT, UINT, UINT);
+@@ -23,17 +24,22 @@
+     LONGLONG g_mouseMoveIntervalTicks = 0;
+     // Only the window thread drains its own queue.
+     thread_local LONGLONG g_nextMouseMoveTicks = 0;
++    thread_local HWND t_cachedWindow = nullptr;
++    thread_local DWORD t_cachedWindowThread = 0;
+ 
+     LONGLONG PerformanceTicks() {
+-        LARGE_INTEGER ticks{};
+-        QueryPerformanceCounter(&ticks);
+-        return ticks.QuadPart;
++        return FastClock::Ticks();
+     }
+ 
+     bool IsHostQueueDrain(const HWND filterWindow, const UINT filterMin, const UINT filterMax, const UINT removeFlags) {
+         if (filterWindow || filterMin || filterMax || !(removeFlags & PM_REMOVE) || (removeFlags & kQueueTypeFlags)) return false;
+         const HWND host = HookRuntime::window;
+-        return host && GetWindowThreadProcessId(host, nullptr) == GetCurrentThreadId();
++        if (!host) return false;
++        if (host != t_cachedWindow) [[unlikely]] {
++            t_cachedWindow = host;
++            t_cachedWindowThread = GetWindowThreadProcessId(host, nullptr);
++        }
++        return t_cachedWindowThread == GetCurrentThreadId();
+     }
+ 
+     BOOL WINAPI HookedPeekMessageW(const LPMSG message, const HWND filterWindow, const UINT filterMin, const UINT filterMax, UINT removeFlags) {
+--- upstream/runtime/src/Hooks/DirectInputBatchHook.cpp	2026-12-26 12:15:49.065800709 +0100
++++ source/runtime/src/Hooks/DirectInputBatchHook.cpp	2026-12-26 21:28:57.106563019 +0100
+@@ -32,9 +32,17 @@
+     // A batch's DI_BUFFEROVERFLOW is reported with its first record.
+     HRESULT g_batchResult = DI_OK;
+ 
++    thread_local HWND t_cachedWindow = nullptr;
++    thread_local DWORD t_cachedWindowThread = 0;
++
+     bool IsHostThread() {
+         const HWND host = HookRuntime::window;
+-        return host && GetWindowThreadProcessId(host, nullptr) == GetCurrentThreadId();
++        if (!host) return false;
++        if (host != t_cachedWindow) [[unlikely]] {
++            t_cachedWindow = host;
++            t_cachedWindowThread = GetWindowThreadProcessId(host, nullptr);
++        }
++        return t_cachedWindowThread == GetCurrentThreadId();
+     }
+ 
+     DWORD PendingRecords() {
