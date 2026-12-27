@@ -131,8 +131,4 @@ namespace TypingPopups {
     Status CurrentStatus() {
         return g_status.load(std::memory_order_relaxed);
     }
-
-    bool ImmediateForMessage(const unsigned message) {
-        return AffectsTypingPopups(message);
-    }
 } // namespace TypingPopups

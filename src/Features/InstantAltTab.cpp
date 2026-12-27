@@ -50,6 +50,7 @@ namespace {
         if (!GetMonitorInfoW(MonitorFromWindow(description.OutputWindow, MONITOR_DEFAULTTONEAREST), &monitor)) return nullptr;
         const DXGI_MODE_DESC& mode = size ? *size : description.BufferDesc;
         const RECT& area = monitor.rcMonitor;
+        if (area.right <= area.left || area.bottom <= area.top) return nullptr;
         if (mode.Width != static_cast<UINT>(area.right - area.left) || mode.Height != static_cast<UINT>(area.bottom - area.top)) return nullptr;
         return description.OutputWindow;
     }
@@ -78,6 +79,10 @@ namespace {
                     return result;
                 }
             }
+        }
+        if (description && description->BufferCount >= 2 && description->OutputWindow && description->OutputWindow == g_coveredWindow.load(std::memory_order_relaxed)) {
+            g_coveredWindow.store(nullptr, std::memory_order_relaxed);
+            g_fitPending.store(false, std::memory_order_relaxed);
         }
         return g_createSwapChain(factory, device, description, swapChain);
     }
@@ -112,7 +117,7 @@ namespace {
         ComPtr<IDXGIFactory1> factory;
         if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return;
         g_createSwapChain = reinterpret_cast<CreateSwapChainFn>((*reinterpret_cast<void***>(factory.Get()))[kCreateSwapChainSlot]);
-        DetourTransaction transaction("Performance instant alt-tab swap chain");
+        DetourTransaction transaction("Performance instant alt-tab swap chain", DetourTransaction::Threads::All);
         transaction.Attach(&g_createSwapChain, CreateSwapChain);
         const bool attached = transaction.Commit();
         DebugLog::Print("instant alt-tab: CreateSwapChain hook attached=%d", attached ? 1 : 0);

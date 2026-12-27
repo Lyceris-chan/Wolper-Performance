@@ -9,6 +9,8 @@
 namespace {
     using ProtonAffinity::Status;
 
+    static_assert(sizeof(DWORD_PTR) == 8, "64-bit affinity mask required");
+
     // Keep the original mask for each thread. Do not change the process
     // mask, Wine's CPU sets or the placement of DXVK workers and other apps.
     struct ThreadPin {
@@ -16,14 +18,41 @@ namespace {
         DWORD_PTR previous = 0;
         DWORD_PTR requested = 0;
 
+        ThreadPin() = default;
+        ThreadPin(const ThreadPin&) = delete;
+        ThreadPin& operator=(const ThreadPin&) = delete;
+
+        void Reset() {
+            if (handle) CloseHandle(handle);
+            handle = nullptr;
+            previous = 0;
+            requested = 0;
+        }
+
         bool Apply(const DWORD id, const DWORD_PTR mask) {
+            Reset();
             handle = OpenThread(THREAD_QUERY_INFORMATION | THREAD_SET_INFORMATION | SYNCHRONIZE, FALSE, id);
-            if (!handle || GetProcessIdOfThread(handle) != GetCurrentProcessId()) return false;
+            if (!handle || GetProcessIdOfThread(handle) != GetCurrentProcessId()) {
+                Reset();
+                return false;
+            }
             GROUP_AFFINITY current{};
-            if (!GetThreadGroupAffinity(handle, &current) || current.Group != 0 || !(current.Mask & mask)) return false;
+            if (!GetThreadGroupAffinity(handle, &current) || current.Group != 0 || !(current.Mask & mask)) {
+                Reset();
+                return false;
+            }
             requested = mask;
             previous = SetThreadAffinityMask(handle, mask);
-            return previous && GetThreadGroupAffinity(handle, &current) && current.Mask == mask;
+            if (!previous) {
+                Reset();
+                return false;
+            }
+            if (!GetThreadGroupAffinity(handle, &current) || current.Mask != mask) {
+                if (previous != mask) SetThreadAffinityMask(handle, previous);
+                Reset();
+                return false;
+            }
+            return true;
         }
 
         bool Restore() {
@@ -36,8 +65,7 @@ namespace {
                     restored = SetThreadAffinityMask(handle, previous) != 0;
                 }
             }
-            CloseHandle(handle);
-            *this = {};
+            Reset();
             return restored;
         }
     };
@@ -54,10 +82,11 @@ namespace {
         DWORD_PTR system = 0;
         if (GetActiveProcessorGroupCount() != 1 || !GetProcessAffinityMask(GetCurrentProcess(), &allowed, &system) || (pair & allowed) != pair) return false;
         DWORD size = 0;
-        GetLogicalProcessorInformation(nullptr, &size);
+        if (GetLogicalProcessorInformation(nullptr, &size) || GetLastError() != ERROR_INSUFFICIENT_BUFFER) return false;
         if (!size || size % sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION)) return false;
         std::vector<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> entries(size / sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION));
         if (!GetLogicalProcessorInformation(entries.data(), &size)) return false;
+        entries.resize(size / sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION));
         DWORD_PTR found = 0;
         for (const auto& entry : entries) {
             if (entry.Relationship != RelationProcessorCore) continue;
@@ -78,7 +107,7 @@ namespace {
         if (!RestorePair()) return Status::RestoreFailed;
         if (!g_gameId) return Status::Off;
         if (!g_renderId) return Status::Waiting;
-        if (g_gameId == g_renderId) return Status::Unavailable;
+        if (g_gameId == g_renderId || launch.gameCpu < 0 || launch.gameCpu >= 64 || launch.renderCpu < 0 || launch.renderCpu >= 64) return Status::Unavailable;
         const DWORD_PTR game = DWORD_PTR{1} << launch.gameCpu;
         const DWORD_PTR render = DWORD_PTR{1} << launch.renderCpu;
         if (!SeparateCores(game | render)) return Status::Unavailable;
@@ -102,7 +131,8 @@ namespace ProtonAffinity {
     }
 
     void OnPresent() {
-        if (CurrentStatus() == Status::Off) return;
+        const Status status = CurrentStatus();
+        if (status == Status::Off || status == Status::RestoreFailed) return;
         const DWORD current = GetCurrentThreadId();
         if (current != g_presentId.load(std::memory_order_relaxed)) g_presentId.store(current, std::memory_order_relaxed);
     }

@@ -1,4 +1,5 @@
 set(WOLPER_PERFORMANCE_SOURCES
+    "${WOLPER_RUNTIME_ROOT}/products/performance/src/Features/AltTabAudio.cpp"
     "${WOLPER_RUNTIME_ROOT}/products/performance/src/Features/AnimationLimiter.cpp"
     "${WOLPER_RUNTIME_ROOT}/products/performance/src/Features/BackgroundUpdates.cpp"
     "${WOLPER_RUNTIME_ROOT}/products/performance/src/Features/CleanupWalk.cpp"
@@ -42,6 +43,7 @@ set(WOLPER_PERFORMANCE_SOURCES
     "${WOLPER_RUNTIME_ROOT}/products/performance/src/Features/Sight.cpp"
     "${WOLPER_RUNTIME_ROOT}/products/performance/src/Features/SlowFrameWatch.cpp"
     "${WOLPER_RUNTIME_ROOT}/products/performance/src/Features/SpinLocks.cpp"
+    "${WOLPER_RUNTIME_ROOT}/products/performance/src/Features/StartupMovie.cpp"
     "${WOLPER_RUNTIME_ROOT}/products/performance/src/Features/SystemCheck.cpp"
     "${WOLPER_RUNTIME_ROOT}/products/performance/src/Features/TypingPopups.cpp"
     "${WOLPER_RUNTIME_ROOT}/products/performance/src/Features/UsageChecks.cpp"

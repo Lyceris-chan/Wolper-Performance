@@ -1,18 +1,25 @@
 #include "Proton.h"
 
+#include <atomic>
 #include <charconv>
+#include <cstddef>
 #include <string_view>
 #include <windows.h>
 
 #include "src/PerformanceState.h"
 
 namespace {
-    constinit Proton::Launch g_launch;
+    struct OptionValue {
+        bool present = false;
+        std::string_view value;
+    };
 
     template<std::size_t N>
-    std::string_view ReadOption(const char* name, char (&storage)[N]) {
-        const DWORD size = GetEnvironmentVariableA(name, storage, N);
-        return size > 0 && size < N ? std::string_view(storage, size) : std::string_view{};
+    OptionValue ReadOption(const char* name, char (&storage)[N]) {
+        const DWORD size = GetEnvironmentVariableA(name, storage, static_cast<DWORD>(N));
+        if (size == 0) return {};
+        if (size < N) return {true, std::string_view(storage, size)};
+        return {true, {}};
     }
 
     void ReadCpuPair(Proton::Launch& info) {
@@ -20,11 +27,11 @@ namespace {
         char buffer[32]{};
         if (GetEnvironmentVariableA("WINE_CPU_TOPOLOGY", buffer, sizeof(buffer)) || GetEnvironmentVariableA("PROTON_CPU_TOPOLOGY", buffer, sizeof(buffer))) return;
         const auto pair = ReadOption("WOLPER_CPU_PAIR", buffer);
-        if (pair.empty()) return;
-        const char* end = pair.data() + pair.size();
+        if (pair.value.empty()) return;
+        const char* end = pair.value.data() + pair.value.size();
         unsigned game = 0;
         unsigned render = 0;
-        const auto first = std::from_chars(pair.data(), end, game);
+        const auto first = std::from_chars(pair.value.data(), end, game);
         if (first.ec != std::errc{} || first.ptr == end || *first.ptr != ',') return;
         const auto second = std::from_chars(first.ptr + 1, end, render);
         if (second.ec != std::errc{} || second.ptr != end || game >= 64 || render >= 64 || game == render) return;
@@ -43,31 +50,51 @@ namespace {
         // from the launcher without claiming that the driver honoured them.
         char buffer[64]{};
         const auto cap = ReadOption("DXVK_FRAME_RATE", buffer);
-        if (!cap.empty()) {
+        if (!cap.value.empty()) {
             unsigned fps = 0;
-            const auto result = std::from_chars(cap.data(), cap.data() + cap.size(), fps);
-            if (result.ec == std::errc{} && result.ptr == cap.data() + cap.size() && fps <= 1500) info.frameLimit = fps;
+            const auto result = std::from_chars(cap.value.data(), cap.value.data() + cap.value.size(), fps);
+            if (result.ec == std::errc{} && result.ptr == cap.value.data() + cap.value.size() && fps <= 1500) info.frameLimit = fps;
         }
         const auto mode = ReadOption("DXVK_FRAME_PACE", buffer);
-        info.lowLatencyRequested = mode.starts_with("low-latency") || (mode.empty() && ReadOption("PROTON_DXVK_LOWLATENCY", buffer) == "1");
+        // Each view borrows buffer until the next read. An explicit pacing
+        // mode always takes precedence over the legacy launcher flag.
+        info.lowLatencyRequested = mode.present ? mode.value.starts_with("low-latency") : ReadOption("PROTON_DXVK_LOWLATENCY", buffer).value == "1";
         return info;
     }
+
+    struct DetectedPair {
+        Proton::Launch inactive;
+        Proton::Launch active;
+
+        DetectedPair() : inactive(Detect()), active(inactive) {
+            inactive.active = false;
+            active.active = active.wine;
+        }
+    };
+
+    constinit Proton::Launch g_defaultLaunch;
+    std::atomic<const Proton::Launch*> g_current{&g_defaultLaunch};
 } // namespace
 
 namespace Proton {
     const Launch& Settings() {
-        return g_launch;
+        return *g_current.load(std::memory_order_acquire);
+    }
+
+    bool Active() {
+        return g_current.load(std::memory_order_acquire)->active;
     }
 
     void Configure(const bool enabled) {
-        static const Launch detected = Detect();
-        g_launch = detected;
-        g_launch.active = detected.wine && enabled;
+        static const DetectedPair detected;
+        g_current.store(enabled ? &detected.active : &detected.inactive, std::memory_order_release);
     }
 
     void Adapt(PerformanceProduct::BoostSettings& boost, const PerformanceProduct::BoostProfile profile) {
         if (!Active()) return;
-        using namespace PerformanceProduct;
+        using PerformanceProduct::BoostProfile;
+        using PerformanceProduct::FastEvents;
+        using PerformanceProduct::GamePriority;
         // Under Proton, Windows CPU sets are skipped, so each preset enables
         // the verified zero-notice optimizations that work under Wine/DXVK.
         if (profile == BoostProfile::Minimal) {

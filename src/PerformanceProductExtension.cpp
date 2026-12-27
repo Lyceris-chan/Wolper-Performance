@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "Features/AltTabAudio.h"
 #include "Features/AnimationLimiter.h"
 #include "Features/BackgroundUpdates.h"
 #include "Features/CleanupWalk.h"
@@ -66,6 +67,7 @@ namespace {
     }
 
     void OnFrameUpdate(const ProductFrameUpdate* frame) {
+        if (!frame) return;
         ProductRuntimeContext::Update update;
         if (!ProductRuntimeContext::BeginUpdate(*frame, &update)) {
             return;
@@ -74,11 +76,11 @@ namespace {
         if (ProductRuntimeContext::ConsumeMenuClosed() || panelMoved) SaveSettings();
         PerformanceMonitor::CaptureGameTelemetry(update.foreground);
         MatchHistory::SavePending();
-        const auto& boost = PerformanceProduct::state.boost;
+        const auto& state = PerformanceProduct::state;
+        const auto& boost = state.boost;
         const bool proton = Proton::Active();
         if (proton) {
             DedicatedCore::NoteGameThread();
-            const auto& state = PerformanceProduct::state;
             ProtonAffinity::Update(state.protonPinThreads && state.boostProfile != PerformanceProduct::BoostProfile::Off && update.matchStarted && update.foreground);
         } else {
             DedicatedCore::Update({
@@ -118,6 +120,7 @@ namespace {
         WindowsScheduling::Update(boost.gamePriority, !proton && boost.fullSpeedInBackground, !proton && boost.gameScheduling);
         ProcessorHold::Update(boost.holdProcessor);
         InstantAltTab::Update();
+        AltTabAudio::Update(frame->sequence, update.foreground, update.matchStarted, state.altTabAudio);
         UsageChecks::Update(boost.backgroundUsageChecks);
         TypingPopups::Update(boost.fewerPopupChecks);
         MouseMessages::Update(boost.fewerMouseMessages, frame->hostWindow, boost.fewerMouseMessages && update.foreground && !update.menuOpen && GameContext::MouseAims());
@@ -129,7 +132,6 @@ namespace {
         ServerLookups::Update(boost.fewerServerLookups, update.matchStarted);
         GpuSync::Update(boost.fasterGpuSync, boost.lowLatency);
         SpinLocks::Update(boost.spinLocks);
-        const auto& state = PerformanceProduct::state;
         FrameLimiter::Update(FrameRateLimit(state, update.inGame, update.foreground), boost.lowLatency, state.enabled && state.showGameTime && update.inGame, update.foreground);
         // Frames held back by the background limit are long on purpose.
         const bool fullSpeed = update.foreground || state.backgroundFrameRateLimit <= 0.0f;
@@ -137,6 +139,7 @@ namespace {
     }
 
     void OnPresent(const ProductPresentFrame* frame) {
+        if (!frame) return;
         const bool proton = Proton::Active();
         if (proton) {
             DedicatedCore::NoteRenderThread();

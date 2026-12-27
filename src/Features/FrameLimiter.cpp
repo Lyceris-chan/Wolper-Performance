@@ -10,6 +10,7 @@
 #include "Proton.h"
 #include "src/Game/GameContext.h"
 #include "src/Hooks/DetourTransaction.h"
+#include "FastClock.h"
 #include "src/Platform/ModuleScanner.h"
 
 namespace {
@@ -80,10 +81,10 @@ namespace {
     int g_stepHoldoff = 0;
     double g_smoothedGameMs = 0.0;
 
-    // Limiter state (owned by whichever thread paces: game thread when hooked,
-    // presentation thread on fallback).
-    std::int64_t g_nextFrame = 0;
-    unsigned g_pacedFramesPerSecond = 0;
+    // Limiter state per pacing thread (game thread when hooked, presentation
+    // thread on fallback), avoiding any cross-thread race on handoff.
+    thread_local std::int64_t t_nextFrame = 0;
+    thread_local unsigned t_pacedFramesPerSecond = 0;
 
     struct HandleCloser {
         void operator()(HANDLE handle) const {
@@ -92,18 +93,11 @@ namespace {
     };
 
     std::int64_t Now() {
-        LARGE_INTEGER counter;
-        QueryPerformanceCounter(&counter);
-        return counter.QuadPart;
+        return FastClock::Ticks();
     }
 
     std::int64_t Frequency() {
-        static const std::int64_t frequency = [] {
-            LARGE_INTEGER value;
-            QueryPerformanceFrequency(&value);
-            return value.QuadPart;
-        }();
-        return frequency;
+        return FastClock::Frequency();
     }
 
     HANDLE HighResTimer() {
@@ -112,10 +106,11 @@ namespace {
     }
 
     void SleepFor(const std::int64_t ticks) {
+        if (ticks <= 0) return;
         if (HANDLE timer = HighResTimer()) {
             // Negative due times are relative, in 100 ns units.
             LARGE_INTEGER due;
-            due.QuadPart = -(ticks * 10'000'000 / Frequency());
+            due.QuadPart = (std::min)(-(ticks * 10'000'000 / Frequency()), LONGLONG{-1});
             if (SetWaitableTimerEx(timer, &due, 0, nullptr, nullptr, nullptr, 0)) {
                 WaitForSingleObject(timer, INFINITE);
                 return;
@@ -155,19 +150,19 @@ namespace {
 
     void PaceFrameRate(const unsigned framesPerSecond) {
         if (framesPerSecond == 0 || DuringStartup()) {
-            g_nextFrame = 0;
+            t_nextFrame = 0;
             return;
         }
         const std::int64_t interval = Frequency() / framesPerSecond;
         const std::int64_t now = Now();
         // A frame more than one interval late starts a new schedule instead
         // of letting the following frames rush to catch up.
-        if (framesPerSecond != g_pacedFramesPerSecond || g_nextFrame == 0 || now - g_nextFrame > interval) {
-            g_pacedFramesPerSecond = framesPerSecond;
-            g_nextFrame = now;
+        if (framesPerSecond != t_pacedFramesPerSecond || t_nextFrame == 0 || now - t_nextFrame > interval) {
+            t_pacedFramesPerSecond = framesPerSecond;
+            t_nextFrame = now;
         }
-        WaitUntil(g_nextFrame);
-        g_nextFrame += interval;
+        WaitUntil(t_nextFrame);
+        t_nextFrame += interval;
     }
 
     bool NoSlack(const std::int64_t slack) {

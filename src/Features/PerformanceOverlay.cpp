@@ -4,6 +4,7 @@
 #include <array>
 #include <cfloat>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 
@@ -123,7 +124,7 @@ namespace {
     }
 
     // Retains each metric's widest value to prevent layout jitter.
-    float StableValueWidth(const char* label, const char* value) {
+    float StableValueWidth(const char* label, const float measured) {
         struct Slot {
             const char* label;
             float width;
@@ -138,9 +139,8 @@ namespace {
             used = 0;
         }
 
-        const float measured = OverlayMenuTheme::StrongFont()->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, value).x;
         for (int i = 0; i < used; ++i) {
-            if (std::strcmp(slots[i].label, label) != 0) continue;
+            if (slots[i].label != label && std::strcmp(slots[i].label, label) != 0) continue;
             slots[i].width = std::max(slots[i].width, measured);
             return slots[i].width;
         }
@@ -267,9 +267,20 @@ namespace {
         std::array<Metric, 15> entries{};
         int count = 0;
         std::uint64_t revision = 0;
-        int lastFrame = -1;
+        int lastFrame = -2;
+        bool valid = false;
+        PerformanceProduct::Layout layout = PerformanceProduct::Layout::Compact;
+        Metric compactTime{"Time", {}, kText};
+        Metric compactCpu{"CPU", {}, kText};
+        Metric compactRam{"RAM", {}, kText};
+        Metric compactVram{"VRAM", {}, kText};
         char network[160]{};
         char spikes[64]{};
+        char expandedMatch[48]{};
+        char expandedCpu[48]{};
+        char expandedMemory[64]{};
+        char expandedVram[64]{};
+        char expandedDisplay[96]{};
     };
 
     // Both layouts read the same formatted values. The panel is hidden
@@ -277,12 +288,35 @@ namespace {
     const MetricList& PanelMetrics(const PerformanceMonitor::Snapshot& snapshot) {
         static MetricList metrics;
         const int frame = ImGui::GetFrameCount();
-        if (!Proton::Active() || !snapshot.matchActive || snapshot.revision != metrics.revision || metrics.lastFrame != frame - 1 || g_mover.IsActive()) {
+        const PerformanceProduct::Layout currentLayout = PerformanceProduct::state.layout;
+        if (!Proton::Active() || !metrics.valid || !snapshot.matchActive || snapshot.revision != metrics.revision || metrics.layout != currentLayout || metrics.lastFrame != frame - 1 || g_mover.IsActive()) {
             metrics.count = BuildPerformanceMetrics(snapshot, metrics.entries);
             metrics.revision = snapshot.revision;
-            if (PerformanceProduct::state.layout == PerformanceProduct::Layout::Expanded) {
+            metrics.layout = currentLayout;
+            metrics.valid = true;
+            if (currentLayout == PerformanceProduct::Layout::Compact) {
+                if (PerformanceProduct::state.showMatchTime) FormatTime(snapshot.matchSeconds, metrics.compactTime.value, sizeof(metrics.compactTime.value));
+                if (PerformanceProduct::state.showCpu) std::snprintf(metrics.compactCpu.value, sizeof(metrics.compactCpu.value), "%.0f%%", snapshot.processCpuPercent);
+                if (PerformanceProduct::state.showMemory) std::snprintf(metrics.compactRam.value, sizeof(metrics.compactRam.value), "%.1f GB", snapshot.committedMemoryMb / 1024.0);
+                if (PerformanceProduct::state.showVram) std::snprintf(metrics.compactVram.value, sizeof(metrics.compactVram.value), "%.1f GB", snapshot.vramUsageMb / 1024.0);
+            } else {
+                if (PerformanceProduct::state.showMatchTime) {
+                    char time[16];
+                    FormatTime(snapshot.matchSeconds, time, sizeof(time));
+                    std::snprintf(metrics.expandedMatch, sizeof(metrics.expandedMatch), "Match %s", time);
+                }
                 if (PerformanceProduct::state.showPingStats) std::snprintf(metrics.network, sizeof(metrics.network), "%.0f avg  %.1f jit  %d p95", snapshot.averagePingMs, snapshot.pingJitterMs, snapshot.p95PingMs);
                 if (PerformanceProduct::state.showHitches) std::snprintf(metrics.spikes, sizeof(metrics.spikes), "%d %d %d  33/50/100", snapshot.hitch33Count, snapshot.hitch50Count, snapshot.hitch100Count);
+                if (PerformanceProduct::state.showCpu) std::snprintf(metrics.expandedCpu, sizeof(metrics.expandedCpu), "%.1f%% proc", snapshot.processCpuPercent);
+                if (PerformanceProduct::state.showMemory) std::snprintf(metrics.expandedMemory, sizeof(metrics.expandedMemory), "%.1f GB  %.1f peak", snapshot.committedMemoryMb / 1024.0, snapshot.peakWorkingSetMb / 1024.0);
+                if (PerformanceProduct::state.showVram) std::snprintf(metrics.expandedVram, sizeof(metrics.expandedVram), "%.1f / %.1f GB", snapshot.vramUsageMb / 1024.0, snapshot.vramBudgetMb / 1024.0);
+                if (PerformanceProduct::state.showDisplay) {
+                    if (snapshot.presentSyncInterval > 0) {
+                        std::snprintf(metrics.expandedDisplay, sizeof(metrics.expandedDisplay), "%ux%u @%u  %s  sync %u", snapshot.displayWidth, snapshot.displayHeight, snapshot.refreshRateHz, snapshot.exclusiveFullscreen ? "excl" : "wnd", snapshot.presentSyncInterval);
+                    } else {
+                        std::snprintf(metrics.expandedDisplay, sizeof(metrics.expandedDisplay), "%ux%u @%u  %s", snapshot.displayWidth, snapshot.displayHeight, snapshot.refreshRateHz, snapshot.exclusiveFullscreen ? "excl" : "wnd");
+                    }
+                }
             }
         }
         metrics.lastFrame = frame;
@@ -302,15 +336,17 @@ namespace {
         }
 
         const ImVec2 position = ImGui::GetCursorScreenPos();
+        const float fontSize = ImGui::GetFontSize();
         const float labelWidth = ImGui::CalcTextSize(metric.label).x;
-        const float valueSlotWidth = StableValueWidth(metric.label, metric.value);
+        // Numbers are semibold so they read at a glance during play. Measure
+        // once and pass the width into StableValueWidth.
+        ImFont* valueFont = OverlayMenuTheme::StrongFont();
+        const float valueWidth = valueFont->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, metric.value).x;
+        const float valueSlotWidth = StableValueWidth(metric.label, valueWidth);
         const float tokenWidth = labelWidth + labelGap + valueSlotWidth;
         ImGui::Dummy(ImVec2(tokenWidth, height));
         draw->AddText(position, ImGui::GetColorU32(kDim), metric.label);
-        // Numbers are semibold so they read at a glance during play.
-        ImFont* valueFont = OverlayMenuTheme::StrongFont();
-        const float valueWidth = valueFont->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0.0f, metric.value).x;
-        draw->AddText(valueFont, ImGui::GetFontSize(), ImVec2(position.x + tokenWidth - valueWidth, position.y), ImGui::GetColorU32(metric.color), metric.value);
+        draw->AddText(valueFont, fontSize, ImVec2(position.x + tokenWidth - valueWidth, position.y), ImGui::GetColorU32(metric.color), metric.value);
         first = false;
     }
 
@@ -322,28 +358,10 @@ namespace {
             DrawCompactToken(list.entries[i], first, draw);
         }
 
-        if (PerformanceProduct::state.showMatchTime) {
-            char time[16];
-            FormatTime(snapshot.matchSeconds, time, sizeof(time));
-            Metric metric{"Time", {}, kText};
-            std::snprintf(metric.value, sizeof(metric.value), "%s", time);
-            DrawCompactToken(metric, first, draw);
-        }
-        if (PerformanceProduct::state.showCpu) {
-            Metric metric{"CPU", {}, kText};
-            std::snprintf(metric.value, sizeof(metric.value), "%.0f%%", snapshot.processCpuPercent);
-            DrawCompactToken(metric, first, draw);
-        }
-        if (PerformanceProduct::state.showMemory) {
-            Metric metric{"RAM", {}, kText};
-            std::snprintf(metric.value, sizeof(metric.value), "%.1f GB", snapshot.committedMemoryMb / 1024.0);
-            DrawCompactToken(metric, first, draw);
-        }
-        if (PerformanceProduct::state.showVram) {
-            Metric metric{"VRAM", {}, kText};
-            std::snprintf(metric.value, sizeof(metric.value), "%.1f GB", snapshot.vramUsageMb / 1024.0);
-            DrawCompactToken(metric, first, draw);
-        }
+        if (PerformanceProduct::state.showMatchTime) DrawCompactToken(list.compactTime, first, draw);
+        if (PerformanceProduct::state.showCpu) DrawCompactToken(list.compactCpu, first, draw);
+        if (PerformanceProduct::state.showMemory) DrawCompactToken(list.compactRam, first, draw);
+        if (PerformanceProduct::state.showVram) DrawCompactToken(list.compactVram, first, draw);
     }
 
     void DrawSectionTitle(const char* title) {
@@ -390,9 +408,9 @@ namespace {
     // Cache only coordinates and text. ImGui still owns draw commands,
     // clipping, opacity and theme changes on every presentation.
     struct GraphPlot {
-        std::array<ImVec2, PerformanceMonitor::GraphSampleCapacity> points;
-        ImVec2 minimum;
-        ImVec2 maximum;
+        std::array<ImVec2, PerformanceMonitor::GraphSampleCapacity> points{};
+        ImVec2 minimum{};
+        ImVec2 maximum{};
         std::uint64_t revision = 0;
         float maximumMs = 0.0f;
         char scale[24]{};
@@ -402,8 +420,8 @@ namespace {
             minimum = low;
             maximum = high;
             revision = snapshot.revision;
-            const std::size_t count = snapshot.graphCount;
             constexpr std::size_t capacity = PerformanceMonitor::GraphSampleCapacity;
+            const std::size_t count = std::min(snapshot.graphCount, capacity);
             const std::size_t first = (snapshot.graphHead + capacity - count) % capacity;
             maximumMs = 33.333f;
             for (std::size_t i = 0; i < count; ++i) {
@@ -442,14 +460,15 @@ namespace {
             draw->AddLine(ImVec2(graphMinimum.x, targetY), ImVec2(graphMaximum.x, targetY), Accent(0.35f), 1.0f);
         }
 
-        if (snapshot.graphCount > 1) {
+        const std::size_t graphCount = std::min(snapshot.graphCount, PerformanceMonitor::GraphSampleCapacity);
+        if (graphCount > 1) {
             const ImU32 fillColor = Accent(0.1f);
             const auto bar = [&](const ImVec2& point) { draw->AddLine(ImVec2(point.x, graphMaximum.y), point, fillColor, 1.0f); };
-            for (std::size_t i = 0; i < snapshot.graphCount; i += 4)
+            for (std::size_t i = 0; i < graphCount; i += 4)
                 bar(plot.points[i]);
-            const std::size_t last = snapshot.graphCount - 1;
+            const std::size_t last = graphCount - 1;
             if ((last & 3u) != 0u) bar(plot.points[last]);
-            draw->AddPolyline(plot.points.data(), static_cast<int>(snapshot.graphCount), AccentBright(), ImDrawFlags_None, 1.6f);
+            draw->AddPolyline(plot.points.data(), static_cast<int>(graphCount), AccentBright(), ImDrawFlags_None, 1.6f);
         }
         draw->PopClipRect();
 
@@ -495,6 +514,7 @@ namespace {
     }
 
     void DrawExpanded(const PerformanceMonitor::Snapshot& snapshot) {
+        const auto& list = PanelMetrics(snapshot);
         const ImVec2 headerStart = ImGui::GetCursorScreenPos();
         ImGui::PushFont(OverlayMenuTheme::StrongFont(), kHeaderFontSize);
         ImGui::TextUnformatted("Performance");
@@ -502,17 +522,12 @@ namespace {
         ImGui::PushFont(nullptr, kHeaderFontSize);
 
         if (PerformanceProduct::state.showMatchTime) {
-            char time[16];
-            FormatTime(snapshot.matchSeconds, time, sizeof(time));
-            char headerValue[48]{};
-            std::snprintf(headerValue, sizeof(headerValue), "Match %s", time);
-            const float width = ImGui::CalcTextSize(headerValue).x;
-            ImGui::GetWindowDrawList()->AddText(ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowSize().x - ImGui::GetStyle().WindowPadding.x - width, headerStart.y), ImGui::GetColorU32(kDim), headerValue);
+            const float width = ImGui::CalcTextSize(list.expandedMatch).x;
+            ImGui::GetWindowDrawList()->AddText(ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowSize().x - ImGui::GetStyle().WindowPadding.x - width, headerStart.y), ImGui::GetColorU32(kDim), list.expandedMatch);
         }
         ImGui::PopFont();
 
         ImGui::Dummy(ImVec2(0.0f, 1.0f));
-        const auto& list = PanelMetrics(snapshot);
         DrawMetricGrid(list);
 
         if (PerformanceProduct::state.showGraph) {
@@ -521,7 +536,6 @@ namespace {
         }
 
         ImGui::PushFont(nullptr, kDetailFontSize);
-        char value[160];
         if (PerformanceProduct::state.showPingStats || PerformanceProduct::state.showHitches) {
             ImGui::Dummy(ImVec2(0.0f, 2.0f));
             DrawSectionTitle("Session");
@@ -537,16 +551,13 @@ namespace {
             DrawSectionTitle("System");
         }
         if (PerformanceProduct::state.showCpu) {
-            std::snprintf(value, sizeof(value), "%.1f%% proc", snapshot.processCpuPercent);
-            DrawDetailRow("CPU", value, kText);
+            DrawDetailRow("CPU", list.expandedCpu, kText);
         }
         if (PerformanceProduct::state.showMemory) {
-            std::snprintf(value, sizeof(value), "%.1f GB  %.1f peak", snapshot.committedMemoryMb / 1024.0, snapshot.peakWorkingSetMb / 1024.0);
-            DrawDetailRow("Memory", value, kText);
+            DrawDetailRow("Memory", list.expandedMemory, kText);
         }
         if (PerformanceProduct::state.showVram) {
-            std::snprintf(value, sizeof(value), "%.1f / %.1f GB", snapshot.vramUsageMb / 1024.0, snapshot.vramBudgetMb / 1024.0);
-            DrawDetailRow("VRAM", value, kText);
+            DrawDetailRow("VRAM", list.expandedVram, kText);
         }
         if (PerformanceProduct::state.showGpu && !snapshot.gpuName.empty()) {
             char elided[72];
@@ -554,12 +565,7 @@ namespace {
             DrawDetailRow("GPU", ElideToWidth(snapshot.gpuName.c_str(), room, elided, sizeof(elided)), kText);
         }
         if (PerformanceProduct::state.showDisplay) {
-            if (snapshot.presentSyncInterval > 0) {
-                std::snprintf(value, sizeof(value), "%ux%u @%u  %s  sync %u", snapshot.displayWidth, snapshot.displayHeight, snapshot.refreshRateHz, snapshot.exclusiveFullscreen ? "excl" : "wnd", snapshot.presentSyncInterval);
-            } else {
-                std::snprintf(value, sizeof(value), "%ux%u @%u  %s", snapshot.displayWidth, snapshot.displayHeight, snapshot.refreshRateHz, snapshot.exclusiveFullscreen ? "excl" : "wnd");
-            }
-            DrawDetailRow("Display", value, kText);
+            DrawDetailRow("Display", list.expandedDisplay, kText);
         }
         ImGui::PopFont();
     }

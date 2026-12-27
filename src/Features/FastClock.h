@@ -5,7 +5,6 @@
 
 #if defined(_WIN32)
 #include <intrin.h>
-#include <windows.h>
 #else
 #include <x86intrin.h>
 #endif
@@ -36,8 +35,8 @@ namespace FastClock {
 #if defined(__SIZEOF_INT128__)
             return static_cast<std::uint64_t>((static_cast<unsigned __int128>(delta) * mul) >> 40);
 #elif defined(_MSC_VER) && defined(_M_X64)
-            unsigned __int64 high = 0;
-            const unsigned __int64 low = _umul128(delta, mul, &high);
+            std::uint64_t high = 0;
+            const std::uint64_t low = _umul128(delta, mul, &high);
             return __shiftright128(low, high, 40);
 #else
             return static_cast<std::uint64_t>(static_cast<long double>(delta) * static_cast<long double>(mul) / 1099511627776.0L);
@@ -62,7 +61,4 @@ namespace FastClock {
     inline double Seconds() {
         return static_cast<double>(Ticks()) * InverseFrequency();
     }
-
-    // Resets calibration state for unit tests.
-    void ResetForTests();
 } // namespace FastClock

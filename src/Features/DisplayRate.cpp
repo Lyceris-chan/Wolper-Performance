@@ -33,15 +33,15 @@ namespace DisplayRate {
     void Refresh(const bool proton) {
         const ULONGLONG now = GetTickCount64();
         const auto interval = proton && Hertz() ? kWineReadIntervalMs : kReadIntervalMs;
-        if (g_lastRead != 0 && now - g_lastRead < interval && !g_dirty.load(std::memory_order_relaxed)) return;
-        g_dirty.store(false, std::memory_order_relaxed);
+        if (g_lastRead != 0 && now - g_lastRead < interval && !g_dirty.load(std::memory_order_acquire)) return;
+        g_dirty.exchange(false, std::memory_order_acquire);
         g_lastRead = now;
         const unsigned hertz = ReadHertz();
         if (hertz) g_hertz.store(hertz, std::memory_order_relaxed);
     }
 
     void Invalidate() {
-        g_dirty.store(true, std::memory_order_relaxed);
+        g_dirty.store(true, std::memory_order_release);
     }
 
     unsigned Hertz() {

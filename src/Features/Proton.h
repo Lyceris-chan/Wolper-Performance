@@ -19,9 +19,7 @@ namespace Proton {
     // the option in the menu takes effect on the next launch.
     const Launch& Settings();
     void Configure(bool enabled);
-    inline bool Active() {
-        return Settings().active;
-    }
+    bool Active();
 
     void Adapt(PerformanceProduct::BoostSettings& boost, PerformanceProduct::BoostProfile profile);
 } // namespace Proton

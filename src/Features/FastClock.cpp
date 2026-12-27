@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <emmintrin.h>
 
 #if defined(_WIN32)
 #include <intrin.h>
@@ -20,10 +21,28 @@ namespace {
     constexpr std::uint64_t kMinTscHz = 500'000'000ull;
     constexpr std::uint64_t kMaxTscHz = 20'000'000'000ull;
     constexpr int kBracketAttempts = 4;
+    // Under ~50k cycles (~10-15 us) is unpreempted.
+    constexpr std::uint64_t kMaxBracketSpan = 50'000ull;
+    constexpr int kMaxCalibrationRetries = 4;
 
-    std::atomic<int> g_phase{0}; // 0=unseeded, 1=seeding, 2=seeded, 3=calibrating, 4=done
+    enum class Phase : int {
+        Unseeded = 0,
+        Seeding = 1,
+        Seeded = 2,
+        Calibrating = 3,
+        Done = 4,
+    };
+
+    enum class Eligibility : int {
+        Unknown = -1,
+        No = 0,
+        Yes = 1,
+    };
+
+    std::atomic<Phase> g_phase{Phase::Unseeded};
     std::int64_t g_seedQpc = 0;
     std::uint64_t g_seedTsc = 0;
+    int g_calibrationRetries = 0;
 
     bool IsWine() {
         const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
@@ -38,7 +57,10 @@ namespace {
         __cpuid(regs, static_cast<int>(0x80000007u));
         return (static_cast<unsigned>(regs[3]) & (1u << 8)) != 0;
 #elif defined(__x86_64__) || defined(_M_X64)
-        unsigned eax = 0, ebx = 0, ecx = 0, edx = 0;
+        unsigned eax = 0;
+        unsigned ebx = 0;
+        unsigned ecx = 0;
+        unsigned edx = 0;
         if (!__get_cpuid(0x80000000u, &eax, &ebx, &ecx, &edx) || eax < 0x80000007u) return false;
         if (!__get_cpuid(0x80000007u, &eax, &ebx, &ecx, &edx)) return false;
         return (edx & (1u << 8)) != 0;
@@ -52,32 +74,37 @@ namespace {
         std::uint64_t tsc = 0;
     };
 
-    // Takes a QPC reading tightly bracketed by RDTSC to reject samples split
-    // by a preemption.
+    // Takes a QPC reading tightly bracketed by serialized RDTSC reads to
+    // reject samples split by a preemption or reordered out of order.
     Sample TakeBracketedSample() {
-        Sample best{};
-        std::uint64_t bestSpan = ~std::uint64_t{0};
         for (int attempt = 0; attempt < kBracketAttempts; ++attempt) {
+            _mm_lfence();
             const std::uint64_t before = FastClock::detail::ReadTsc();
             LARGE_INTEGER qpc{};
             QueryPerformanceCounter(&qpc);
+            _mm_lfence();
             const std::uint64_t after = FastClock::detail::ReadTsc();
             if (after < before) continue;
             const std::uint64_t span = after - before;
-            if (span < bestSpan) {
-                bestSpan = span;
-                best.qpc = qpc.QuadPart;
-                best.tsc = before + span / 2;
+            if (span < kMaxBracketSpan) {
+                return {qpc.QuadPart, before + span / 2};
             }
-            // Under ~50k cycles (~10-15 us) is unpreempted.
-            if (span < 50'000ull) break;
         }
-        return best;
+        return {};
     }
 
     std::uint64_t ComputeMul40(const std::uint64_t dqpc, const std::uint64_t dtsc) {
 #if defined(__SIZEOF_INT128__)
         return static_cast<std::uint64_t>(((static_cast<unsigned __int128>(dqpc) << 40) + dtsc / 2) / dtsc);
+#elif defined(_MSC_VER) && defined(_M_X64)
+        std::uint64_t high = dqpc >> 24;
+        std::uint64_t low = dqpc << 40;
+        const std::uint64_t half = dtsc / 2;
+        if (low > ~half) ++high;
+        low += half;
+        if (high >= dtsc) return 0;
+        std::uint64_t remainder = 0;
+        return _udiv128(high, low, dtsc, &remainder);
 #else
         return static_cast<std::uint64_t>((static_cast<long double>(dqpc) * 1099511627776.0L + static_cast<long double>(dtsc) * 0.5L) / static_cast<long double>(dtsc));
 #endif
@@ -86,6 +113,12 @@ namespace {
     std::uint64_t ComputeTscHz(const std::uint64_t dtsc, const std::uint64_t qpcFreq, const std::uint64_t dqpc) {
 #if defined(__SIZEOF_INT128__)
         return static_cast<std::uint64_t>((static_cast<unsigned __int128>(dtsc) * qpcFreq) / dqpc);
+#elif defined(_MSC_VER) && defined(_M_X64)
+        std::uint64_t high = 0;
+        const std::uint64_t low = _umul128(dtsc, qpcFreq, &high);
+        if (high >= dqpc) return 0;
+        std::uint64_t remainder = 0;
+        return _udiv128(high, low, dqpc, &remainder);
 #else
         return static_cast<std::uint64_t>(static_cast<long double>(dtsc) * static_cast<long double>(qpcFreq) / static_cast<long double>(dqpc));
 #endif
@@ -93,13 +126,13 @@ namespace {
 
     std::atomic<std::int64_t> g_frequency{0};
     std::atomic<double> g_inverseFrequency{0.0};
-    std::atomic<int> g_eligible{-1}; // -1=unknown, 0=no, 1=yes
+    std::atomic<Eligibility> g_eligible{Eligibility::Unknown};
 
     bool Eligible() {
-        int cached = g_eligible.load(std::memory_order_acquire);
-        if (cached >= 0) return cached != 0;
+        const Eligibility cached = g_eligible.load(std::memory_order_acquire);
+        if (cached != Eligibility::Unknown) return cached == Eligibility::Yes;
         const bool ok = IsWine() && HasInvariantTsc();
-        g_eligible.store(ok ? 1 : 0, std::memory_order_release);
+        g_eligible.store(ok ? Eligibility::Yes : Eligibility::No, std::memory_order_release);
         return ok;
     }
 } // namespace
@@ -113,24 +146,36 @@ namespace FastClock {
             QueryPerformanceCounter(&now);
             if (!Eligible()) return now.QuadPart;
 
-            int phase = g_phase.load(std::memory_order_acquire);
-            if (phase == 0 && g_phase.compare_exchange_strong(phase, 1, std::memory_order_acq_rel)) {
+            Phase phase = g_phase.load(std::memory_order_acquire);
+            if (phase == Phase::Unseeded && g_phase.compare_exchange_strong(phase, Phase::Seeding, std::memory_order_acq_rel)) {
                 const Sample seed = TakeBracketedSample();
                 if (seed.tsc != 0 && Frequency() >= 1000) {
                     g_seedQpc = seed.qpc;
                     g_seedTsc = seed.tsc;
-                    g_phase.store(2, std::memory_order_release);
+                    g_phase.store(Phase::Seeded, std::memory_order_release);
                     return seed.qpc;
                 }
-                g_phase.store(4, std::memory_order_release);
+                if (seed.tsc == 0 && ++g_calibrationRetries < kMaxCalibrationRetries) {
+                    g_phase.store(Phase::Unseeded, std::memory_order_release);
+                    return now.QuadPart;
+                }
+                g_phase.store(Phase::Done, std::memory_order_release);
                 return now.QuadPart;
             }
 
-            if (phase == 2) {
+            if (phase == Phase::Seeded) {
                 const std::int64_t freq = Frequency();
                 const std::int64_t minElapsed = (std::max)(freq / kCalibrationDivisor, std::int64_t{1});
-                if (now.QuadPart - g_seedQpc >= minElapsed && g_phase.compare_exchange_strong(phase, 3, std::memory_order_acq_rel)) {
+                if (now.QuadPart > g_seedQpc && now.QuadPart - g_seedQpc >= minElapsed && g_phase.compare_exchange_strong(phase, Phase::Calibrating, std::memory_order_acq_rel)) {
                     const Sample end = TakeBracketedSample();
+                    if (end.tsc == 0) {
+                        if (++g_calibrationRetries < kMaxCalibrationRetries) {
+                            g_phase.store(Phase::Seeded, std::memory_order_release);
+                        } else {
+                            g_phase.store(Phase::Done, std::memory_order_release);
+                        }
+                        return now.QuadPart;
+                    }
                     if (end.qpc > g_seedQpc && end.tsc > g_seedTsc) {
                         const auto dqpc = static_cast<std::uint64_t>(end.qpc - g_seedQpc);
                         const std::uint64_t dtsc = end.tsc - g_seedTsc;
@@ -142,13 +187,13 @@ namespace FastClock {
                                 g_state.baseTsc = end.tsc;
                                 g_state.mul = mul;
                                 g_state.ready.store(true, std::memory_order_release);
-                                g_phase.store(4, std::memory_order_release);
+                                g_phase.store(Phase::Done, std::memory_order_release);
                                 return end.qpc;
                             }
                         }
                     }
                     // Calibration rejected (e.g. unstable TSC): stay on QPC.
-                    g_phase.store(4, std::memory_order_release);
+                    g_phase.store(Phase::Done, std::memory_order_release);
                     return end.qpc ? end.qpc : now.QuadPart;
                 }
             }
@@ -171,18 +216,5 @@ namespace FastClock {
     double InverseFrequency() {
         if (g_frequency.load(std::memory_order_acquire) <= 0) Frequency();
         return g_inverseFrequency.load(std::memory_order_relaxed);
-    }
-
-    void ResetForTests() {
-        detail::g_state.ready.store(false, std::memory_order_release);
-        detail::g_state.baseQpc = 0;
-        detail::g_state.baseTsc = 0;
-        detail::g_state.mul = 0;
-        g_phase.store(0, std::memory_order_release);
-        g_seedQpc = 0;
-        g_seedTsc = 0;
-        g_frequency.store(0, std::memory_order_release);
-        g_inverseFrequency.store(0.0, std::memory_order_relaxed);
-        g_eligible.store(-1, std::memory_order_release);
     }
 } // namespace FastClock

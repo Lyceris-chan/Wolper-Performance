@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "ext/imgui/imgui.h"
+#include "Features/AltTabAudio.h"
 #include "Features/AnimationLimiter.h"
 #include "Features/BackgroundUpdates.h"
 #include "Features/ControllerPolling.h"
@@ -44,6 +45,7 @@
 #include "Features/ScriptVariables.h"
 #include "Features/ServerLookups.h"
 #include "Features/SpinLocks.h"
+#include "Features/StartupMovie.h"
 #include "Features/SystemCheck.h"
 #include "Features/TypingPopups.h"
 #include "Features/UsageChecks.h"
@@ -1841,6 +1843,32 @@ namespace {
         shown = chosen;
         UiWidgets::BeginColumns("boostColumns", 2, ImGui::GetFontSize() * 24.0f);
         FrameRateLimitSettings();
+        UiWidgets::BeginSection("Audio");
+        SwitchRow("Keep announcer in sync after Alt-Tab", &PerformanceProduct::state.altTabAudio, "Stops overlapping announcer lines with Wwise, drops stale queued lines after Alt-Tab, and keeps wait timers on wall clock. Other game sounds stay unchanged.");
+        if (PerformanceProduct::state.altTabAudio) {
+            const auto audioStatus = AltTabAudio::CurrentStatus();
+            if (audioStatus == AltTabAudio::Status::Active) {
+                UiWidgets::StatusLine(UiWidgets::Tone::Success, "Wwise announcer sync and overlap prevention active");
+            } else if (audioStatus == AltTabAudio::Status::TimerFallback) {
+                UiWidgets::StatusLine(UiWidgets::Tone::Info, "Wall-clock timer sync active");
+            }
+        }
+        UiWidgets::EndSection();
+        UiWidgets::BeginSection("Startup");
+        SwitchRow("Skip Georgia startup movie", &PerformanceProduct::state.skipStartupMovie, "Skips the Made in Georgia intro video on launch (applies on next start).");
+        const auto startupStatus = StartupMovie::CurrentStatus();
+        if (PerformanceProduct::state.skipStartupMovie) {
+            if (startupStatus == StartupMovie::Status::Active) {
+                UiWidgets::StatusLine(UiWidgets::Tone::Success, "Georgia startup movie skipped for this launch");
+            } else if (startupStatus == StartupMovie::Status::Unsupported) {
+                UiWidgets::StatusLine(UiWidgets::Tone::Warning, "Startup movie skip is not supported by this game version");
+            } else {
+                UiWidgets::StatusLine(UiWidgets::Tone::Info, "Restart the game to apply this change");
+            }
+        } else if (startupStatus == StartupMovie::Status::Active) {
+            UiWidgets::StatusLine(UiWidgets::Tone::Info, "Restart the game to show the startup movie again");
+        }
+        UiWidgets::EndSection();
         UiWidgets::NextColumn();
         YourPcSettings();
         UiWidgets::EndColumns();

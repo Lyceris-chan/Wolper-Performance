@@ -40,8 +40,13 @@ namespace {
     };
     thread_local YieldLoop t_loop;
 
-    LONGLONG TicksPerMicrosecond() {
-        static const LONGLONG ticks = (std::max)(static_cast<LONGLONG>(FastClock::Frequency() / 1000000), 1ll);
+    LONGLONG LoopGapTicks() {
+        static const LONGLONG ticks = (std::max)(static_cast<LONGLONG>(FastClock::Frequency() * kLoopGapMicroseconds / 1'000'000), 1ll);
+        return ticks;
+    }
+
+    LONGLONG LoopTicks() {
+        static const LONGLONG ticks = (std::max)(static_cast<LONGLONG>(FastClock::Frequency() * kLoopMicroseconds / 1'000'000), 1ll);
         return ticks;
     }
 
@@ -51,9 +56,9 @@ namespace {
         if (thread != DedicatedCore::GameThread() && thread != DedicatedCore::RenderThread()) return false;
         const LONGLONG now = FastClock::Ticks();
         YieldLoop& loop = t_loop;
-        if (now - loop.last > kLoopGapMicroseconds * TicksPerMicrosecond()) loop.began = now;
+        if (now - loop.last > LoopGapTicks()) loop.began = now;
         loop.last = now;
-        if (now - loop.began <= kLoopMicroseconds * TicksPerMicrosecond()) return true;
+        if (now - loop.began <= LoopTicks()) return true;
         loop.began = now;
         return false;
     }

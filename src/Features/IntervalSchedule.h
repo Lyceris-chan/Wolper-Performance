@@ -4,7 +4,6 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
-#include <windows.h>
 
 #include "FastClock.h"
 
@@ -37,13 +36,37 @@ namespace IntervalSchedule {
     // its last update, and is handed that much time.
     class Skipper {
     public:
+        struct FrameSnapshot {
+            bool active = false;
+            double frameScaled = 0.0;
+            double stepScaled = 0.0;
+
+            bool Skip(const double intervalStart) const {
+                if (!active) return false;
+                const double now = frameScaled + intervalStart;
+                return std::floor(now) == std::floor(now - stepScaled);
+            }
+        };
+
         // Game thread, once per frame. Zero lets every update through; things
         // out of sight use the longer of the two intervals.
         void BeginFrame(const float interval, const float unseenInterval) {
             const double now = Seconds();
-            step_.store(now - frameSeconds_.exchange(now, std::memory_order_relaxed), std::memory_order_relaxed);
+            const double previous = frameSeconds_.load(std::memory_order_relaxed);
+            frameSeconds_.store(now, std::memory_order_relaxed);
+            step_.store(now - previous, std::memory_order_relaxed);
             interval_.store(interval, std::memory_order_relaxed);
             unseenInterval_.store((std::max)(interval, unseenInterval), std::memory_order_relaxed);
+        }
+
+        // Snapshot once per update pass to hoist atomic loads and divisions out
+        // of inner per-component loops.
+        FrameSnapshot Snapshot() const {
+            const float interval = interval_.load(std::memory_order_relaxed);
+            const double step = step_.load(std::memory_order_relaxed);
+            if (interval <= 0.f || step <= 0.0) return {};
+            const double inverse = 1.0 / static_cast<double>(interval);
+            return {true, frameSeconds_.load(std::memory_order_relaxed) * inverse, step * inverse};
         }
 
         // Whether to skip the item's update this frame. An update that runs

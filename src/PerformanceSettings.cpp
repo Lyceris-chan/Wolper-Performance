@@ -4,6 +4,7 @@
 #include "Features/FlipPresentation.h"
 #include "Features/InstantAltTab.h"
 #include "Features/Proton.h"
+#include "Features/StartupMovie.h"
 #include "src/PerformanceState.h"
 #include "src/Settings/Settings.h"
 
@@ -32,6 +33,7 @@ namespace {
         Proton::Configure(true);
         PerformanceProduct::state = {};
         InstantAltTab::Prepare();
+        StartupMovie::Apply(PerformanceProduct::state.skipStartupMovie);
         if (Proton::Active()) {
             PerformanceProduct::state.menuFrameRateLimit = 0.0f;
             if (const unsigned limit = Proton::Settings().frameLimit) {
@@ -47,18 +49,27 @@ namespace {
             return;
         }
         const Json& features = root.at("features");
+        const bool wasProtonActive = Proton::Active();
         ReadValue(features, "performanceProtonOptimizations", PerformanceProduct::state.protonOptimizations);
+        ReadValue(features, "performanceAltTabAudio", PerformanceProduct::state.altTabAudio);
+        ReadValue(features, "performanceSkipStartupMovie", PerformanceProduct::state.skipStartupMovie);
+        StartupMovie::Apply(PerformanceProduct::state.skipStartupMovie);
         ReadValue(features, "performanceProtonPinThreads", PerformanceProduct::state.protonPinThreads);
         Proton::Configure(PerformanceProduct::state.protonOptimizations);
+        if (wasProtonActive && !Proton::Active()) {
+            const PerformanceProduct::State defaults;
+            PerformanceProduct::state.menuFrameRateLimit = defaults.menuFrameRateLimit;
+            PerformanceProduct::state.targetFps = defaults.targetFps;
+        }
         ReadValue(features, "performanceEnabled", PerformanceProduct::state.enabled);
         int position = static_cast<int>(PerformanceProduct::state.position);
         ReadValue(features, "performancePosition", position);
-        PerformanceProduct::state.position = static_cast<PerformanceProduct::Position>(position);
+        PerformanceProduct::state.position = static_cast<PerformanceProduct::Position>(std::clamp(position, 0, 8));
         ReadValue(features, "performanceCustomX", PerformanceProduct::state.customSpot.x);
         ReadValue(features, "performanceCustomY", PerformanceProduct::state.customSpot.y);
         int layout = static_cast<int>(PerformanceProduct::state.layout);
         ReadValue(features, "performanceLayout", layout);
-        PerformanceProduct::state.layout = static_cast<PerformanceProduct::Layout>(layout);
+        PerformanceProduct::state.layout = static_cast<PerformanceProduct::Layout>(std::clamp(layout, 0, 1));
         ReadValue(features, "performanceOpacity", PerformanceProduct::state.opacity);
         ReadValue(features, "performanceTargetFps", PerformanceProduct::state.targetFps);
         ReadValue(features, "performanceUpdateIntervalMs", PerformanceProduct::state.updateIntervalMs);
@@ -236,6 +247,8 @@ namespace {
         features["performanceHistoryMetric"] = static_cast<int>(PerformanceProduct::state.historyMetric);
         features["performanceHistoryRange"] = static_cast<int>(PerformanceProduct::state.historyRange);
         features["performanceProtonOptimizations"] = PerformanceProduct::state.protonOptimizations;
+        features["performanceAltTabAudio"] = PerformanceProduct::state.altTabAudio;
+        features["performanceSkipStartupMovie"] = PerformanceProduct::state.skipStartupMovie;
         features["performanceProtonPinThreads"] = PerformanceProduct::state.protonPinThreads;
         features["performanceBoostProfile"] = static_cast<int>(PerformanceProduct::state.boostProfile);
         const auto& boost = PerformanceProduct::state.boost;

@@ -12,6 +12,4 @@ namespace TypingPopups {
     // Game thread, once per frame, outside the message loop.
     void Update(bool enabled);
     Status CurrentStatus();
-    // Exposed for unit testing message filtering on Windows vs Proton.
-    bool ImmediateForMessage(unsigned message);
 } // namespace TypingPopups

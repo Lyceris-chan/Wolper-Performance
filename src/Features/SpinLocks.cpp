@@ -14,7 +14,7 @@ namespace {
     // as RTL_CRITICAL_SECTION_FLAG_DYNAMIC_SPIN in the upper byte of
     // SpinCount, while the low 24 bits hold the effective spin count.
     constexpr DWORD kSpinCount = 4000;
-    constexpr ULONG_PTR kSpinCountMask = 0x00FFFFFFu;
+    constexpr DWORD kSpinCountMask = 0x00FFFFFFu;
 
     using InitCriticalSectionFn = void(WINAPI*)(LPCRITICAL_SECTION);
     using InitCriticalSectionSpinFn = BOOL(WINAPI*)(LPCRITICAL_SECTION, DWORD);
@@ -51,7 +51,7 @@ namespace {
     }
 
     void WINAPI HookedEnterCriticalSection(const LPCRITICAL_SECTION cs) {
-        if (cs && (cs->SpinCount & kSpinCountMask) < kSpinCount) [[unlikely]] {
+        if (cs && (static_cast<DWORD>(cs->SpinCount) & kSpinCountMask) < kSpinCount) [[unlikely]] {
             SetCriticalSectionSpinCount(cs, kSpinCount);
         }
         g_origEnterCriticalSection(cs);
@@ -95,10 +95,19 @@ namespace {
     bool Apply(const bool enabled) {
         const bool initOk = WriteSlot(g_slots.initCriticalSection, reinterpret_cast<void*>(enabled ? &HookedInitCriticalSection : g_origInitCriticalSection));
         const bool enterOk = WriteSlot(g_slots.enterCriticalSection, reinterpret_cast<void*>(enabled ? &HookedEnterCriticalSection : g_origEnterCriticalSection));
+        bool spinOk = true;
         if (g_slots.initCriticalSectionSpin && g_origInitCriticalSectionSpin) {
-            WriteSlot(g_slots.initCriticalSectionSpin, reinterpret_cast<void*>(enabled ? &HookedInitCriticalSectionSpin : g_origInitCriticalSectionSpin));
+            spinOk = WriteSlot(g_slots.initCriticalSectionSpin, reinterpret_cast<void*>(enabled ? &HookedInitCriticalSectionSpin : g_origInitCriticalSectionSpin));
         }
-        return initOk && enterOk;
+        if (initOk && enterOk && spinOk) return true;
+        if (enabled) {
+            if (initOk) WriteSlot(g_slots.initCriticalSection, reinterpret_cast<void*>(g_origInitCriticalSection));
+            if (enterOk) WriteSlot(g_slots.enterCriticalSection, reinterpret_cast<void*>(g_origEnterCriticalSection));
+            if (spinOk && g_slots.initCriticalSectionSpin && g_origInitCriticalSectionSpin) {
+                WriteSlot(g_slots.initCriticalSectionSpin, reinterpret_cast<void*>(g_origInitCriticalSectionSpin));
+            }
+        }
+        return false;
     }
 } // namespace
 
