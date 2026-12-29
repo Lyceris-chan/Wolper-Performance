@@ -285,7 +285,6 @@ namespace PerformanceProduct {
         float matchFrameRateLimit = 0.0f;
         float backgroundFrameRateLimit = 60.0f;
         bool altTabAudio = true;
-        bool skipStartupMovie = true;
 
         HistoryMetric historyMetric = HistoryMetric::Fps;
         HistoryRange historyRange = HistoryRange::Last30;

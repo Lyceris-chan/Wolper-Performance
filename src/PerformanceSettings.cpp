@@ -4,7 +4,6 @@
 #include "Features/FlipPresentation.h"
 #include "Features/InstantAltTab.h"
 #include "Features/Proton.h"
-#include "Features/StartupMovie.h"
 #include "src/PerformanceState.h"
 #include "src/Settings/Settings.h"
 
@@ -33,7 +32,6 @@ namespace {
         Proton::Configure(true);
         PerformanceProduct::state = {};
         InstantAltTab::Prepare();
-        StartupMovie::Apply(PerformanceProduct::state.skipStartupMovie);
         if (Proton::Active()) {
             PerformanceProduct::state.menuFrameRateLimit = 0.0f;
             if (const unsigned limit = Proton::Settings().frameLimit) {
@@ -52,8 +50,6 @@ namespace {
         const bool wasProtonActive = Proton::Active();
         ReadValue(features, "performanceProtonOptimizations", PerformanceProduct::state.protonOptimizations);
         ReadValue(features, "performanceAltTabAudio", PerformanceProduct::state.altTabAudio);
-        ReadValue(features, "performanceSkipStartupMovie", PerformanceProduct::state.skipStartupMovie);
-        StartupMovie::Apply(PerformanceProduct::state.skipStartupMovie);
         ReadValue(features, "performanceProtonPinThreads", PerformanceProduct::state.protonPinThreads);
         Proton::Configure(PerformanceProduct::state.protonOptimizations);
         if (wasProtonActive && !Proton::Active()) {
@@ -248,7 +244,6 @@ namespace {
         features["performanceHistoryRange"] = static_cast<int>(PerformanceProduct::state.historyRange);
         features["performanceProtonOptimizations"] = PerformanceProduct::state.protonOptimizations;
         features["performanceAltTabAudio"] = PerformanceProduct::state.altTabAudio;
-        features["performanceSkipStartupMovie"] = PerformanceProduct::state.skipStartupMovie;
         features["performanceProtonPinThreads"] = PerformanceProduct::state.protonPinThreads;
         features["performanceBoostProfile"] = static_cast<int>(PerformanceProduct::state.boostProfile);
         const auto& boost = PerformanceProduct::state.boost;

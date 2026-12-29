@@ -45,7 +45,6 @@
 #include "Features/ScriptVariables.h"
 #include "Features/ServerLookups.h"
 #include "Features/SpinLocks.h"
-#include "Features/StartupMovie.h"
 #include "Features/SystemCheck.h"
 #include "Features/TypingPopups.h"
 #include "Features/UsageChecks.h"
@@ -1852,21 +1851,6 @@ namespace {
             } else if (audioStatus == AltTabAudio::Status::TimerFallback) {
                 UiWidgets::StatusLine(UiWidgets::Tone::Info, "Wall-clock timer sync active");
             }
-        }
-        UiWidgets::EndSection();
-        UiWidgets::BeginSection("Startup");
-        SwitchRow("Skip Georgia startup movie", &PerformanceProduct::state.skipStartupMovie, "Skips the Made in Georgia intro video on launch (applies on next start).");
-        const auto startupStatus = StartupMovie::CurrentStatus();
-        if (PerformanceProduct::state.skipStartupMovie) {
-            if (startupStatus == StartupMovie::Status::Active) {
-                UiWidgets::StatusLine(UiWidgets::Tone::Success, "Georgia startup movie skipped for this launch");
-            } else if (startupStatus == StartupMovie::Status::Unsupported) {
-                UiWidgets::StatusLine(UiWidgets::Tone::Warning, "Startup movie skip is not supported by this game version");
-            } else {
-                UiWidgets::StatusLine(UiWidgets::Tone::Info, "Restart the game to apply this change");
-            }
-        } else if (startupStatus == StartupMovie::Status::Active) {
-            UiWidgets::StatusLine(UiWidgets::Tone::Info, "Restart the game to show the startup movie again");
         }
         UiWidgets::EndSection();
         UiWidgets::NextColumn();
