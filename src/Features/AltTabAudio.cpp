@@ -160,6 +160,13 @@ namespace {
         if (g_announcerDirty) InterlockedExchange(g_announcerDirty, 1);
     }
 
+    // Once this timer runs out the game counts the line as over, even while
+    // it still plays, and the next line would cut it off.
+    void HoldFallbackTimer(ATgPlayerController* controller) {
+        float& timer = controller->m_fTimeToPlayQueuedAnnouncer;
+        if (std::isfinite(timer) && timer < kActiveHoldFloorSeconds) timer = kActiveHoldFloorSeconds;
+    }
+
     void StopWwiseLine(const std::uint32_t playingId) {
         if (playingId == 0 || playingId == kPendingPlayingId) return;
         if (g_cancelEventCallback) g_cancelEventCallback(playingId);
@@ -315,6 +322,7 @@ namespace {
             // If OnAnnouncerEnd already completed synchronously, CAS fails and
             // leaves the state at 0 rather than reviving a finished ID.
             g_activeState.compare_exchange_strong(expected, PackState(generation, playingId), std::memory_order_acq_rel);
+            HoldFallbackTimer(controller);
         }
     }
 
@@ -429,14 +437,8 @@ namespace {
                     ClearEnginePlayingFlag();
                     g_activeSound = nullptr;
                 }
-            } else if (controller && depth > 0 && depth <= kMaxTrackedLines) {
-                // Line is confirmed active in Wwise: keep Tick's 5s fallback
-                // timer above zero so it cannot clear g_announcerPlaying early
-                // and talk over a long announcer clip.
-                float& timer = controller->m_fTimeToPlayQueuedAnnouncer;
-                if (std::isfinite(timer) && timer >= 0.f && timer < kActiveHoldFloorSeconds) {
-                    timer = kActiveHoldFloorSeconds;
-                }
+            } else if (controller) {
+                HoldFallbackTimer(controller);
             }
         }
 
