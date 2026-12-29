@@ -33,10 +33,9 @@ namespace {
     constexpr std::uint64_t kQueryGraceMs = 500;
     // Hard upper bound for a single announcer clip so a stuck ID still recovers.
     constexpr std::uint64_t kMaxActiveLineMs = 10'000;
-    // Drop queued lines that sat waiting too long while tabbed out (or stuck in
-    // foreground) so they do not play late when focus returns.
-    constexpr std::uint64_t kMaxQueuedAgeUnfocusedMs = 3'500;
-    constexpr std::uint64_t kMaxQueuedAgeForegroundMs = 8'000;
+    // Drop queued lines that sat waiting too long while tabbed out so they do
+    // not play late when focus returns.
+    constexpr std::uint64_t kMaxQueuedAgeMs = 3'500;
     constexpr std::uint64_t kDuplicateSuppressMs = 1'500;
     // Sentinel packed in g_activeState while PostEvent is executing.
     constexpr std::uint32_t kPendingPlayingId = 0xFFFFFFFFu;
@@ -235,7 +234,7 @@ namespace {
         g_trackedCount = count;
     }
 
-    void PruneStaleQueue(ATgPlayerController* controller, const std::uint64_t now, const std::uint64_t maxAgeMs) {
+    void PruneStaleQueue(ATgPlayerController* controller, const std::uint64_t now) {
         QueueView view{};
         if (!ReadQueueView(controller, view) || view.count == 0) {
             g_trackedCount = 0;
@@ -247,7 +246,7 @@ namespace {
         for (std::size_t read = 0; read < g_trackedCount; ++read) {
             const std::uint64_t enqueued = g_trackedQueue[read].enqueuedMs;
             const std::uint64_t age = now >= enqueued ? now - enqueued : 0;
-            if (age <= maxAgeMs) {
+            if (age <= kMaxQueuedAgeMs) {
                 view.data[write] = view.data[read];
                 g_trackedQueue[write] = g_trackedQueue[read];
                 ++write;
@@ -442,11 +441,10 @@ namespace {
             }
         }
 
-        if (controller && depth > 0 && depth <= kMaxTrackedLines) {
-            const std::uint64_t maxAge = (!foreground || justReturned) ? kMaxQueuedAgeUnfocusedMs : kMaxQueuedAgeForegroundMs;
-            PruneStaleQueue(controller, now, maxAge);
-        } else {
+        if (depth == 0 || depth > kMaxTrackedLines) {
             g_trackedCount = 0;
+        } else if (!foreground || justReturned) {
+            PruneStaleQueue(controller, now);
         }
     }
 } // namespace
