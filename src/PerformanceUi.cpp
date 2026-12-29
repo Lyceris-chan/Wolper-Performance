@@ -10,7 +10,6 @@
 #include <vector>
 
 #include "ext/imgui/imgui.h"
-#include "Features/AltTabAudio.h"
 #include "Features/AnimationLimiter.h"
 #include "Features/BackgroundUpdates.h"
 #include "Features/ControllerPolling.h"
@@ -1844,14 +1843,6 @@ namespace {
         FrameRateLimitSettings();
         UiWidgets::BeginSection("Audio");
         SwitchRow("Keep announcer in sync after Alt-Tab", &PerformanceProduct::state.altTabAudio, "Stops overlapping announcer lines with Wwise, drops stale queued lines after Alt-Tab, and keeps wait timers on wall clock. Other game sounds stay unchanged.");
-        if (PerformanceProduct::state.altTabAudio) {
-            const auto audioStatus = AltTabAudio::CurrentStatus();
-            if (audioStatus == AltTabAudio::Status::Active) {
-                UiWidgets::StatusLine(UiWidgets::Tone::Success, "Wwise announcer sync and overlap prevention active");
-            } else if (audioStatus == AltTabAudio::Status::TimerFallback) {
-                UiWidgets::StatusLine(UiWidgets::Tone::Info, "Wall-clock timer sync active");
-            }
-        }
         UiWidgets::EndSection();
         UiWidgets::NextColumn();
         YourPcSettings();

@@ -15,8 +15,6 @@
 #include "src/Platform/ModuleScanner.h"
 
 namespace {
-    using AltTabAudio::Status;
-
     // Paladins sets this five-second fallback when it queues a line. The
     // normal end-of-sound callback can let the next line play sooner.
     constexpr float kTimeoutSeconds = 5.f;
@@ -108,7 +106,6 @@ namespace {
     bool g_hookAttempted = false;
     bool g_hookInstalled = false;
     std::atomic<bool> g_hookActive{false};
-    std::atomic<Status> g_status{Status::Off};
 
     // Packs (generation << 32) | playingId so the game thread and Wwise audio
     // thread coordinate end-of-event callbacks lock-free with zero UObject access.
@@ -458,7 +455,6 @@ namespace AltTabAudio {
             g_trackedController = nullptr;
             g_wasForeground = true;
             g_currentForeground = true;
-            if (g_status.load(std::memory_order_relaxed) != Status::Off) g_status.store(Status::Off, std::memory_order_relaxed);
             return;
         }
 
@@ -466,16 +462,10 @@ namespace AltTabAudio {
 
         if (g_hookInstalled) {
             if (!g_hookActive.load(std::memory_order_relaxed)) g_hookActive.store(true, std::memory_order_release);
-            g_status.store(Status::Active, std::memory_order_relaxed);
             UpdateHooked(foreground, inMatch);
             return;
         }
 
-        g_status.store(Status::TimerFallback, std::memory_order_relaxed);
         UpdateTimerFallback(sequence, foreground, inMatch);
-    }
-
-    Status CurrentStatus() {
-        return g_status.load(std::memory_order_relaxed);
     }
 } // namespace AltTabAudio
