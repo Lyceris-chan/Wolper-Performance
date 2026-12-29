@@ -104,7 +104,8 @@ namespace {
     }
 
     void UpdateSnapshotRate(const float snapshotsPerSecond) {
-        if (snapshotsPerSecond == g_lastSnapshotRate) [[likely]] return;
+        if (snapshotsPerSecond == g_lastSnapshotRate) [[likely]]
+            return;
         g_lastSnapshotRate = snapshotsPerSecond;
         if (snapshotsPerSecond <= 0.f) {
             g_snapshotInterval = 0;

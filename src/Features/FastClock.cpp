@@ -204,7 +204,8 @@ namespace FastClock {
 
     std::int64_t Frequency() {
         std::int64_t freq = g_frequency.load(std::memory_order_acquire);
-        if (freq > 0) [[likely]] return freq;
+        if (freq > 0) [[likely]]
+            return freq;
         LARGE_INTEGER value{};
         QueryPerformanceFrequency(&value);
         freq = (std::max)(static_cast<std::int64_t>(value.QuadPart), std::int64_t{1});

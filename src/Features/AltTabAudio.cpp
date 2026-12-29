@@ -46,8 +46,7 @@ namespace {
 
     // ATgPlayerController::PlayAnnouncerEvent(this, UAkEvent*, uint32_t bForce)
     // at 0x141194080 in Paladins.exe.
-    constexpr char kPlayAnnouncerPattern[] =
-        "48 89 5C 24 10 57 48 83 EC 50 48 8B FA 48 8B D9 45 85 C0 74 68 C7 05 ? ? ? ? 01 00 00 00";
+    constexpr char kPlayAnnouncerPattern[] = "48 89 5C 24 10 57 48 83 EC 50 48 8B FA 48 8B D9 45 85 C0 74 68 C7 05 ? ? ? ? 01 00 00 00";
     constexpr std::size_t kPlayingStoreOffset = 0x15;
     constexpr std::size_t kDirtyStoreOffset = 0x1F;
     constexpr std::size_t kGetDeviceCallOffset = 0x29;
@@ -73,16 +72,7 @@ namespace {
     using PlayAnnouncerFn = void (*)(ATgPlayerController* controller, void* akSound, std::uint32_t force);
     using GetAkAudioDeviceFn = void* (*)();
     using AkCallbackFn = void (*)(std::uint32_t callbackType, const AkEventCallbackInfo* info);
-    using PostEventFn = std::uint32_t (*)(
-        void* device,
-        void* akSound,
-        void* actor,
-        std::uint64_t boneName,
-        std::uint32_t callbackFlags,
-        AkCallbackFn callback,
-        void* cookie,
-        bool stopWhenAttachedToDestroyed,
-        bool skipCheck);
+    using PostEventFn = std::uint32_t (*)(void* device, void* akSound, void* actor, std::uint64_t boneName, std::uint32_t callbackFlags, AkCallbackFn callback, void* cookie, bool stopWhenAttachedToDestroyed, bool skipCheck);
     using StopPlayingIdFn = void (*)(std::uint32_t playingId, std::int32_t transitionMs, std::int32_t curve);
     using CancelEventCallbackFn = void (*)(std::uint32_t playingId);
     using GetEventIdFromPlayingIdFn = std::uint32_t (*)(std::uint32_t playingId);
@@ -155,9 +145,7 @@ namespace {
     }
 
     bool MatchesMovDwordRipOne(const BYTE* instruction) {
-        return instruction[0] == 0xC7 && instruction[1] == 0x05 &&
-               instruction[6] == 0x01 && instruction[7] == 0x00 &&
-               instruction[8] == 0x00 && instruction[9] == 0x00;
+        return instruction[0] == 0xC7 && instruction[1] == 0x05 && instruction[6] == 0x01 && instruction[7] == 0x00 && instruction[8] == 0x00 && instruction[9] == 0x00;
     }
 
     template<typename T>
@@ -315,16 +303,7 @@ namespace {
         const std::uint64_t now = GetTickCount64();
         g_activeStartMs.store(now, std::memory_order_relaxed);
         g_activeSound = akSound;
-        const std::uint32_t playingId = g_postEvent(
-            device,
-            akSound,
-            controller,
-            0,
-            kAkEndOfEvent,
-            &OnAnnouncerEnd,
-            reinterpret_cast<void*>(static_cast<std::uintptr_t>(generation)),
-            false,
-            false);
+        const std::uint32_t playingId = g_postEvent(device, akSound, controller, 0, kAkEndOfEvent, &OnAnnouncerEnd, reinterpret_cast<void*>(static_cast<std::uintptr_t>(generation)), false, false);
 
         std::uint64_t expected = PackState(generation, kPendingPlayingId);
         if (playingId == 0) {
