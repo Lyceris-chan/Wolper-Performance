@@ -14,22 +14,19 @@ namespace {
     // as RTL_CRITICAL_SECTION_FLAG_DYNAMIC_SPIN in the upper byte of
     // SpinCount, while the low 24 bits hold the effective spin count.
     constexpr DWORD kSpinCount = 4000;
-    constexpr DWORD kSpinCountMask = 0x00FFFFFFu;
+    constexpr ULONG_PTR kSpinCountMask = 0x00FFFFFFu;
 
     using InitCriticalSectionFn = void(WINAPI*)(LPCRITICAL_SECTION);
-    using InitCriticalSectionSpinFn = BOOL(WINAPI*)(LPCRITICAL_SECTION, DWORD);
     using EnterCriticalSectionFn = void(WINAPI*)(LPCRITICAL_SECTION);
 
     struct ImportSlots {
         void** initCriticalSection = nullptr;
-        void** initCriticalSectionSpin = nullptr;
         void** enterCriticalSection = nullptr;
         HMODULE module = nullptr;
     };
 
     // Written once before any IAT slot points at our functions.
     InitCriticalSectionFn g_origInitCriticalSection = nullptr;
-    InitCriticalSectionSpinFn g_origInitCriticalSectionSpin = nullptr;
     EnterCriticalSectionFn g_origEnterCriticalSection = nullptr;
 
     // Game thread.
@@ -45,13 +42,8 @@ namespace {
         }
     }
 
-    BOOL WINAPI HookedInitCriticalSectionSpin(const LPCRITICAL_SECTION cs, const DWORD spinCount) {
-        const DWORD upgraded = (spinCount & kSpinCountMask) < kSpinCount ? ((spinCount & ~kSpinCountMask) | kSpinCount) : spinCount;
-        return g_origInitCriticalSectionSpin(cs, upgraded);
-    }
-
     void WINAPI HookedEnterCriticalSection(const LPCRITICAL_SECTION cs) {
-        if (cs && (static_cast<DWORD>(cs->SpinCount) & kSpinCountMask) < kSpinCount) [[unlikely]] {
+        if (cs && (cs->SpinCount & kSpinCountMask) < kSpinCount) {
             SetCriticalSectionSpinCount(cs, kSpinCount);
         }
         g_origEnterCriticalSection(cs);
@@ -66,7 +58,6 @@ namespace {
         auto& slots = *static_cast<ImportSlots*>(context);
         if (!name || !slot || !slots.module || *slot != reinterpret_cast<void*>(GetProcAddress(slots.module, name))) return TRUE;
         if (std::strcmp(name, "InitializeCriticalSection") == 0) slots.initCriticalSection = slot;
-        if (std::strcmp(name, "InitializeCriticalSectionAndSpinCount") == 0) slots.initCriticalSectionSpin = slot;
         if (std::strcmp(name, "EnterCriticalSection") == 0) slots.enterCriticalSection = slot;
         return TRUE;
     }
@@ -87,7 +78,6 @@ namespace {
         if (!game || !DetourEnumerateImportsEx(game, &g_slots, VisitImportedModule, VisitImport)) return false;
         if (!g_slots.initCriticalSection || !g_slots.enterCriticalSection) return false;
         g_origInitCriticalSection = reinterpret_cast<InitCriticalSectionFn>(*g_slots.initCriticalSection);
-        if (g_slots.initCriticalSectionSpin) g_origInitCriticalSectionSpin = reinterpret_cast<InitCriticalSectionSpinFn>(*g_slots.initCriticalSectionSpin);
         g_origEnterCriticalSection = reinterpret_cast<EnterCriticalSectionFn>(*g_slots.enterCriticalSection);
         return g_origInitCriticalSection && g_origEnterCriticalSection;
     }
@@ -95,19 +85,7 @@ namespace {
     bool Apply(const bool enabled) {
         const bool initOk = WriteSlot(g_slots.initCriticalSection, reinterpret_cast<void*>(enabled ? &HookedInitCriticalSection : g_origInitCriticalSection));
         const bool enterOk = WriteSlot(g_slots.enterCriticalSection, reinterpret_cast<void*>(enabled ? &HookedEnterCriticalSection : g_origEnterCriticalSection));
-        bool spinOk = true;
-        if (g_slots.initCriticalSectionSpin && g_origInitCriticalSectionSpin) {
-            spinOk = WriteSlot(g_slots.initCriticalSectionSpin, reinterpret_cast<void*>(enabled ? &HookedInitCriticalSectionSpin : g_origInitCriticalSectionSpin));
-        }
-        if (initOk && enterOk && spinOk) return true;
-        if (enabled) {
-            if (initOk) WriteSlot(g_slots.initCriticalSection, reinterpret_cast<void*>(g_origInitCriticalSection));
-            if (enterOk) WriteSlot(g_slots.enterCriticalSection, reinterpret_cast<void*>(g_origEnterCriticalSection));
-            if (spinOk && g_slots.initCriticalSectionSpin && g_origInitCriticalSectionSpin) {
-                WriteSlot(g_slots.initCriticalSectionSpin, reinterpret_cast<void*>(g_origInitCriticalSectionSpin));
-            }
-        }
-        return false;
+        return initOk && enterOk;
     }
 } // namespace
 
