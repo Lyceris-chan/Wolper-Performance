@@ -1204,7 +1204,7 @@ namespace {
                 ProfileEstimate(estimate, state.boost);
             }
             const char* description = choice.description;
-            if (Proton::Active() && choice.profile == PerformanceProduct::BoostProfile::Minimal) description = "Skips redundant Direct3D 11 calls, raises thread priority, and prevents short CPU yields with zero visual changes.";
+            if (Proton::Active() && choice.profile == PerformanceProduct::BoostProfile::Minimal) description = "Skips repeated graphics calls and gives the game priority over other programs. Looks the same.";
             if (!UiWidgets::ChoiceCard(choice.id, choice.title, estimate, description, selected, ImVec2(width, 0.0f), DrawProfileIcon, choice.iconLevel)) continue;
             // Custom starts from the options of the profile before it.
             state.boostProfile = choice.profile;
@@ -1695,13 +1695,13 @@ namespace {
             UiWidgets::BeginSection("Scheduling and input");
             static constexpr const char* kPriorities[] = {"Default", "Above normal", "High"};
             int priority = static_cast<int>(boost.gamePriority);
-            if (UiWidgets::SegmentedRow("gamePriority", "Game priority", kPriorities, IM_ARRAYSIZE(kPriorities), &priority, "Raises the game and render threads' Linux scheduling priority through wineserver when RLIMIT_NICE permits (High can compete with audio or streams).")) {
+            if (UiWidgets::SegmentedRow("gamePriority", "Game priority", kPriorities, IM_ARRAYSIZE(kPriorities), &priority, "Gives Paladins priority over other programs if your system allows it (High can stutter streams or Discord).")) {
                 boost.gamePriority = static_cast<PerformanceProduct::GamePriority>(priority);
             }
-            SwitchRow("Hold the CPU", &boost.holdProcessor, "Keeps the game and render threads from yielding via Sleep(0) and SwitchToThread, avoiding Wine sched_yield syscalls and premature preemption.");
-            SwitchRow("Usage checks in the background", &boost.backgroundUsageChecks, "Moves the game's periodic HKEY_PERFORMANCE_DATA queries off the game thread.");
-            SwitchRow("Fewer typing pop-up checks", &boost.fewerPopupChecks, "Throttles ShowOwnedPopups wineserver RPCs on gameplay keys while keeping IME messages immediate.");
-            SwitchRow("Fewer mouse messages while you aim", &boost.fewerMouseMessages, "Caps pointer movement messages to 20 Hz while aiming so PeekMessageW stays light. DirectInput aim is unchanged.");
+            SwitchRow("Hold the CPU", &boost.holdProcessor, "The game steps aside for other programs several times a frame. This keeps it running.");
+            SwitchRow("Usage checks in the background", &boost.backgroundUsageChecks, "Moves the game's periodic CPU usage checks off the main thread.");
+            SwitchRow("Fewer typing pop-up checks", &boost.fewerPopupChecks, "Stops the game from checking for typing pop-ups every single frame.");
+            SwitchRow("Fewer mouse messages while you aim", &boost.fewerMouseMessages, "With no pointer on screen, the game takes the pointer's position 20 times a second. Aim reads the mouse directly and stays the same.");
             UiWidgets::EndSection();
         } else {
             WindowsSettings();
@@ -1741,7 +1741,7 @@ namespace {
         if (launch.active) {
             auto& pin = PerformanceProduct::state.protonPinThreads;
             if (launch.gameCpu >= 0) {
-                SwitchRow("Pin game and render threads", &pin, "Limit the two threads to separate cores during foreground matches with Boost on. Linux scheduling can give better frame times. Switch off to restore the previous masks.");
+                SwitchRow("Pin game and render threads", &pin, "Keeps the two threads on separate cores during matches. Linux can do better on its own, so compare your frame times.");
                 if (pin) {
                     char pair[48];
                     std::snprintf(pair, sizeof(pair), "Game %d, render %d", launch.gameCpu, launch.renderCpu);
@@ -1749,9 +1749,9 @@ namespace {
                 }
             }
             const auto status = ProtonAffinity::CurrentStatus();
-            UiWidgets::ValueRow("Thread scheduling", status == ProtonAffinity::Status::Active ? "Pinned" : status == ProtonAffinity::Status::RestoreFailed ? "Check affinity" : "Linux");
-            if (status == ProtonAffinity::Status::Unavailable) UiWidgets::StatusLine(UiWidgets::Tone::Warning, "Could not pin both threads", "Check the CPU topology and allowed processors.");
-            if (status == ProtonAffinity::Status::RestoreFailed) UiWidgets::StatusLine(UiWidgets::Tone::Warning, "Could not restore a thread mask", "Restart Paladins to reset thread affinity.");
+            UiWidgets::ValueRow("Thread scheduling", status == ProtonAffinity::Status::Active ? "Pinned" : status == ProtonAffinity::Status::RestoreFailed ? "Still pinned" : "Linux");
+            if (status == ProtonAffinity::Status::Unavailable) UiWidgets::StatusLine(UiWidgets::Tone::Warning, "Could not pin both threads", "Check the CPUs chosen in the launcher.");
+            if (status == ProtonAffinity::Status::RestoreFailed) UiWidgets::StatusLine(UiWidgets::Tone::Warning, "Could not undo the pinning", "Restart Paladins to undo it.");
             if (launch.lowLatencyRequested) UiWidgets::ValueRow("DXVK request", "Low latency");
             if (launch.frameLimit) {
                 char text[32];
@@ -1842,7 +1842,7 @@ namespace {
         UiWidgets::BeginColumns("boostColumns", 2, ImGui::GetFontSize() * 24.0f);
         FrameRateLimitSettings();
         UiWidgets::BeginSection("Audio");
-        SwitchRow("Keep announcer in sync after Alt-Tab", &PerformanceProduct::state.altTabAudio, "Stops overlapping announcer lines with Wwise, drops stale queued lines after Alt-Tab, and keeps wait timers on wall clock. Other game sounds stay unchanged.");
+        SwitchRow("Skip old announcer lines after Alt-Tab", &PerformanceProduct::state.altTabAudio, "Leaves out lines that piled up while another window was in front, and keeps two lines from playing at once.");
         UiWidgets::EndSection();
         UiWidgets::NextColumn();
         YourPcSettings();
