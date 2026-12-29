@@ -1737,21 +1737,40 @@ namespace {
         UiWidgets::EndSection();
     }
 
+    enum class ProfileLists {
+        None,
+        Changes,
+        Options,
+    };
+
+    ProfileLists ListsOf(const PerformanceProduct::BoostProfile profile) {
+        if (profile == PerformanceProduct::BoostProfile::Off) return ProfileLists::None;
+        return profile == PerformanceProduct::BoostProfile::Custom ? ProfileLists::Options : ProfileLists::Changes;
+    }
+
+    void RenderLists(const ProfileLists lists) {
+        if (lists == ProfileLists::Changes) ProfileChanges();
+        if (lists == ProfileLists::Options) CustomSettings();
+    }
+
     // The profile comes first with what it changes or, under Custom, its
     // options right below; the settings no profile touches follow.
     void RenderBoostView() {
+        static ProfileLists shown = ProfileLists::None;
         RefreshBoostEstimate();
         ProfileTiles();
-        switch (PerformanceProduct::state.boostProfile) {
-            case PerformanceProduct::BoostProfile::Off:
-                break;
-            case PerformanceProduct::BoostProfile::Custom:
-                CustomSettings();
-                break;
-            default:
-                ProfileChanges();
-                break;
+        // ImGui leaves a list blank for the first frame, in which it measures
+        // it, so new lists spend that frame out of sight under the old ones.
+        const ProfileLists chosen = ListsOf(PerformanceProduct::state.boostProfile);
+        if (shown != chosen) {
+            const ImVec2 top = ImGui::GetCursorPos();
+            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.0f);
+            RenderLists(chosen);
+            ImGui::PopStyleVar();
+            ImGui::SetCursorPos(top);
         }
+        RenderLists(shown);
+        shown = chosen;
         UiWidgets::BeginColumns("boostColumns", 2, ImGui::GetFontSize() * 24.0f);
         FrameRateLimitSettings();
         UiWidgets::NextColumn();
