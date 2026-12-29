@@ -3,10 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <intrin.h>
 #include <memory>
 #include <windows.h>
@@ -120,53 +118,12 @@ namespace {
     constexpr char kSoundLoopPattern[] = "4C 8D 86 8C 00 00 00 48 8D 96 80 00 00 00 4D 8B CF 49 8B CD E8";
     constexpr std::size_t kSoundCallOffset = 20;
     constexpr std::size_t kCallSize = 5;
-    // UAkAudioDevice::Update(UAkAudioDevice* this) at 0x140c887e0. Hooking the
-    // loop directly lets us hoist per-frame interval math and skip bone matrix
-    // extraction (MatchRefBone + GetBoneMatrix + RemoveScaling + Rotator) when
-    // a bone-attached component is guaranteed to be throttled this frame.
-    constexpr char kSoundUpdatePattern[] =
-        "48 8B C4 55 48 8D 68 A1 48 81 EC F0 00 00 00 4C 89 60 E0 4C 89 68 D8 "
-        "4C 8B E9 33 C9 45 33 E4 89 4D 67 41 39 4D 70 0F 8E A8 02 00 00";
-    constexpr std::size_t kMatchRefBoneCallOffset = 0x1A9;
-    constexpr std::size_t kGetBoneMatrixCallOffset = 0x1C1;
-    constexpr std::size_t kRemoveScalingCallOffset = 0x1CE;
-    constexpr std::size_t kMatrixRotatorCallOffset = 0x245;
-    constexpr std::size_t kSetPosCallOffset = 0x279;
-    constexpr std::size_t kAkInitializedCmpOffset = 0x2D4;
-    constexpr std::size_t kRenderAudioCallOffset = 0x2EF;
-    constexpr std::size_t kAkComponentsDataOffset = 0x68;
-    constexpr std::size_t kAkComponentsCountOffset = 0x70;
-    constexpr float kRemoveScalingTolerance = 1e-8f;
-    constexpr float kZeroRotationEpsilon = 1e-4f;
-
-    static_assert(offsetof(UActorComponent, Owner) == 0x78);
-    static_assert(offsetof(UAkComponent, BoneName) == 0x88);
-    static_assert(offsetof(AActor, Components) == 0x60);
-    static_assert(offsetof(AActor, Location) == 0x80);
-    static_assert(offsetof(AActor, Rotation) == 0x8C);
-    static_assert(offsetof(AActor, BaseSkelComponent) == 0x1B4);
-    static_assert(sizeof(FMatrix) == 0x40);
-    static_assert(offsetof(FMatrix, XPlane) == 0x00 && offsetof(FMatrix, WPlane) == 0x30);
-
     constexpr char kSoundRegisterPattern[] = "48 85 D2 0F 84 ? ? ? ? 48 89 54 24 10 57 48 83 EC 50 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 60 48 8B DA 48 8B F9 8B 82 98 00 00 00 A8 02 0F 85 ? ? ? ? 83 C8 02 89 82 98 00 00 00";
     using SoundPosition = void (*)(void* device, const FVector* location, const FRotator* rotation, const void* component);
     using SoundRegister = void (*)(void* device, void* component);
-    using SoundUpdate = void (*)(void* device);
-    using MatchRefBoneFn = std::int32_t (*)(USkeletalMeshComponent* mesh, std::uint64_t boneName);
-    using GetBoneMatrixFn = FMatrix* (*)(USkeletalMeshComponent* mesh, FMatrix* outMatrix, std::int32_t boneIndex);
-    using RemoveScalingFn = void (*)(FMatrix* matrix, float tolerance);
-    using MatrixRotatorFn = FRotator* (*)(const FMatrix* matrix, FRotator* outRotator);
-    using RenderAudioFn = void (*)(bool allowSyncRender);
 
     SoundPosition g_originalSoundPosition = nullptr;
     SoundRegister g_originalSoundRegister = nullptr;
-    SoundUpdate g_originalSoundUpdate = nullptr;
-    MatchRefBoneFn g_matchRefBone = nullptr;
-    GetBoneMatrixFn g_getBoneMatrix = nullptr;
-    RemoveScalingFn g_removeScaling = nullptr;
-    MatrixRotatorFn g_matrixRotator = nullptr;
-    RenderAudioFn g_renderAudio = nullptr;
-    const volatile std::uint8_t* g_akInitialized = nullptr;
     const void* g_soundLoopReturn = nullptr;
     IntervalSchedule::Skipper g_soundSkipper;
     std::atomic<bool> g_limitSounds{false};
@@ -281,115 +238,6 @@ namespace {
         g_originalSoundPosition(device, location, rotation, component);
     }
 
-    struct ComponentArrayView {
-        UActorComponent** data;
-        std::int32_t count;
-        std::int32_t max;
-    };
-
-    USkeletalMeshComponent* FindSkeletalMesh(AActor* owner, UClass*& skelClass) {
-        if (owner->BaseSkelComponent) return owner->BaseSkelComponent;
-        static_assert(sizeof(owner->Components) == sizeof(ComponentArrayView));
-        ComponentArrayView comps{};
-        std::memcpy(&comps, &owner->Components, sizeof(comps));
-        if (!comps.data || comps.count <= 0) return nullptr;
-        if (!skelClass) skelClass = USkeletalMeshComponent::StaticClass();
-        if (!skelClass) return nullptr;
-        for (std::int32_t i = 0; i < comps.count; ++i) {
-            UActorComponent* const candidate = comps.data[i];
-            if (candidate && candidate->IsA(skelClass)) return static_cast<USkeletalMeshComponent*>(candidate);
-        }
-        return nullptr;
-    }
-
-    void LimitedSoundLoop(void* device) {
-        if (!g_limitSounds.load(std::memory_order_relaxed)) {
-            g_originalSoundUpdate(device);
-            return;
-        }
-
-        const auto* const deviceBytes = static_cast<const std::byte*>(device);
-        std::int32_t count = 0;
-        std::memcpy(&count, deviceBytes + kAkComponentsCountOffset, sizeof(count));
-        if (count > 0) {
-            const float now = g_soundSeconds.load(std::memory_order_relaxed);
-            const std::uint64_t registered = g_registeredCount.load(std::memory_order_acquire);
-            if (registered != g_registeredSeen) NoteRegistrations(registered, now);
-            const IntervalSchedule::Skipper::FrameSnapshot frame = g_soundSkipper.Snapshot();
-            UClass* skelClass = nullptr;
-
-            for (std::int32_t i = 0; i < count; ++i) {
-                UAkComponent** data = nullptr;
-                std::memcpy(&data, deviceBytes + kAkComponentsDataOffset, sizeof(data));
-                UAkComponent* const component = data ? data[i] : nullptr;
-                if (!component) continue;
-                AActor* const owner = component->Owner;
-                if (!owner) continue;
-
-                SentPosition& sent = SentSlot(component, now);
-                sent.seenAt = now;
-
-                std::uint64_t boneName = 0;
-                std::memcpy(&boneName, &component->BoneName, sizeof(boneName));
-                const double start = IntervalSchedule::IntervalStart(component);
-
-                if (boneName == 0) {
-                    const FVector& loc = owner->Location;
-                    const FRotator& rot = owner->Rotation;
-                    if (sent.freshPasses > 0) {
-                        --sent.freshPasses;
-                    } else {
-                        const bool moved = sent.location.X != loc.X || sent.location.Y != loc.Y || sent.location.Z != loc.Z || sent.rotation.Pitch != rot.Pitch || sent.rotation.Yaw != rot.Yaw || sent.rotation.Roll != rot.Roll;
-                        if (moved ? frame.Skip(start) : (now - sent.sentAt < kRefreshSeconds * static_cast<float>(1.0 + start))) continue;
-                    }
-                    sent.location = loc;
-                    sent.rotation = rot;
-                    sent.sentAt = now;
-                    g_originalSoundPosition(device, &loc, &rot, component);
-                } else {
-                    const bool skipIfMoving = frame.Skip(start);
-                    if (sent.freshPasses == 0 && skipIfMoving && (now - sent.sentAt < kRefreshSeconds)) continue;
-
-                    USkeletalMeshComponent* const mesh = FindSkeletalMesh(owner, skelClass);
-                    if (!mesh) continue;
-
-                    const std::int32_t boneIndex = g_matchRefBone(mesh, boneName);
-                    FVector loc{};
-                    FRotator rot{};
-                    if (boneIndex == -1) {
-                        loc = owner->Location;
-                        rot = owner->Rotation;
-                    } else {
-                        FMatrix mat{};
-                        g_getBoneMatrix(mesh, &mat, boneIndex);
-                        g_removeScaling(&mat, kRemoveScalingTolerance);
-                        loc = {mat.WPlane.X, mat.WPlane.Y, mat.WPlane.Z};
-                        if (std::fabs(mat.XPlane.X) < kZeroRotationEpsilon && std::fabs(mat.XPlane.Y) < kZeroRotationEpsilon && std::fabs(mat.XPlane.Z) < kZeroRotationEpsilon) {
-                            rot = {0, 0, 0};
-                        } else {
-                            g_matrixRotator(&mat, &rot);
-                        }
-                    }
-
-                    if (sent.freshPasses > 0) {
-                        --sent.freshPasses;
-                    } else {
-                        const bool moved = sent.location.X != loc.X || sent.location.Y != loc.Y || sent.location.Z != loc.Z || sent.rotation.Pitch != rot.Pitch || sent.rotation.Yaw != rot.Yaw || sent.rotation.Roll != rot.Roll;
-                        if (moved ? skipIfMoving : (now - sent.sentAt < kRefreshSeconds * static_cast<float>(1.0 + start))) continue;
-                    }
-                    sent.location = loc;
-                    sent.rotation = rot;
-                    sent.sentAt = now;
-                    g_originalSoundPosition(device, &loc, &rot, component);
-                }
-
-                std::memcpy(&count, deviceBytes + kAkComponentsCountOffset, sizeof(count));
-            }
-        }
-
-        if (*g_akInitialized != 0) g_renderAudio(true);
-    }
-
     // ==================== Sound occlusion ====================
     // Every frame the player controller's tick (0x1411a1830) checks whether
     // one other character is in line of sight, with up to four traces
@@ -480,58 +328,19 @@ namespace {
     // How many of the core engine parts are hooked.
     int g_installed = 0;
 
-    template<typename T>
-    T ResolveCallTarget(const BYTE* call) {
-        std::int32_t disp = 0;
-        std::memcpy(&disp, call + 1, sizeof(disp));
-        return reinterpret_cast<T>(const_cast<BYTE*>(call + kCallSize + disp));
-    }
-
-    bool ResolveSoundUpdateLoop() {
-        const BYTE* const update = ModuleScanner::FindPattern(kSoundUpdatePattern, L"Paladins.exe");
-        if (!update) return false;
-        if (update[kMatchRefBoneCallOffset] != 0xE8 || update[kGetBoneMatrixCallOffset] != 0xE8 || update[kRemoveScalingCallOffset] != 0xE8 || update[kMatrixRotatorCallOffset] != 0xE8 || update[kSetPosCallOffset] != 0xE8 || update[kRenderAudioCallOffset] != 0xE8) {
-            return false;
-        }
-        if (update[kAkInitializedCmpOffset] != 0x80 || update[kAkInitializedCmpOffset + 1] != 0x3D || update[kAkInitializedCmpOffset + 6] != 0x00) {
-            return false;
-        }
-        std::int32_t initDisp = 0;
-        std::memcpy(&initDisp, update + kAkInitializedCmpOffset + 2, sizeof(initDisp));
-        g_akInitialized = reinterpret_cast<const volatile std::uint8_t*>(update + kAkInitializedCmpOffset + 7 + initDisp);
-        g_matchRefBone = ResolveCallTarget<MatchRefBoneFn>(update + kMatchRefBoneCallOffset);
-        g_getBoneMatrix = ResolveCallTarget<GetBoneMatrixFn>(update + kGetBoneMatrixCallOffset);
-        g_removeScaling = ResolveCallTarget<RemoveScalingFn>(update + kRemoveScalingCallOffset);
-        g_matrixRotator = ResolveCallTarget<MatrixRotatorFn>(update + kMatrixRotatorCallOffset);
-        g_originalSoundPosition = ResolveCallTarget<SoundPosition>(update + kSetPosCallOffset);
-        g_renderAudio = ResolveCallTarget<RenderAudioFn>(update + kRenderAudioCallOffset);
-        g_originalSoundUpdate = reinterpret_cast<SoundUpdate>(const_cast<BYTE*>(update));
-        return true;
-    }
-
     // Sound positions are only held back once registrations are seen too.
     bool HookSoundPositions() {
-        g_originalSoundRegister = reinterpret_cast<SoundRegister>(ModuleScanner::FindPattern(kSoundRegisterPattern, L"Paladins.exe"));
-        if (!g_originalSoundRegister) return false;
-        const bool hasUpdateLoop = ResolveSoundUpdateLoop();
-        if (!hasUpdateLoop) {
-            if (const BYTE* loop = ModuleScanner::FindPattern(kSoundLoopPattern, L"Paladins.exe")) {
-                const BYTE* call = loop + kSoundCallOffset;
-                g_soundLoopReturn = call + kCallSize;
-                g_originalSoundPosition = ResolveCallTarget<SoundPosition>(call);
-            }
-            if (!g_originalSoundPosition) return false;
+        if (const BYTE* loop = ModuleScanner::FindPattern(kSoundLoopPattern, L"Paladins.exe")) {
+            const BYTE* call = loop + kSoundCallOffset;
+            g_soundLoopReturn = call + kCallSize;
+            g_originalSoundPosition = reinterpret_cast<SoundPosition>(const_cast<BYTE*>(call + kCallSize + *reinterpret_cast<const std::int32_t*>(call + 1)));
         }
+        g_originalSoundRegister = reinterpret_cast<SoundRegister>(ModuleScanner::FindPattern(kSoundRegisterPattern, L"Paladins.exe"));
+        if (!g_originalSoundPosition || !g_originalSoundRegister) return false;
         g_sent = std::make_unique<SentPosition[]>(kSentSlots);
         g_soundClockStart = IntervalSchedule::Seconds();
         if (!Hook("Performance sound registrations", &g_originalSoundRegister, RegisteredSoundComponent)) return false;
-        if (hasUpdateLoop && Hook("Performance sound update loop", &g_originalSoundUpdate, LimitedSoundLoop)) return true;
-        if (!g_soundLoopReturn) {
-            if (const BYTE* loop = ModuleScanner::FindPattern(kSoundLoopPattern, L"Paladins.exe")) {
-                g_soundLoopReturn = loop + kSoundCallOffset + kCallSize;
-            }
-        }
-        return g_soundLoopReturn && Hook("Performance sound positions", &g_originalSoundPosition, LimitedSoundPosition);
+        return Hook("Performance sound positions", &g_originalSoundPosition, LimitedSoundPosition);
     }
 
     void Install() {
